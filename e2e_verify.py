@@ -30,9 +30,14 @@ try:
         page.wait_for_selector("header[aria-label='Studio Header']")
         page.wait_for_selector("section[aria-label='Middle Whiteboard Video Preview and Creator']")
 
-        # Generate Script Video right inside Middle Builder
+        # Generate Rohan School Cycling Story right inside Middle Builder & capture mid-draw
+        page.select_option("select[aria-label='Drawing Hand']", "right-marker-hand")
+        page.click("button:has-text('रोहन स्कूल कहानी (Story)')")
         page.click("button:has-text('Generate Video from Script')")
         page.wait_for_selector("text=Video ready in preview:", timeout=10000)
+        page.locator("section[aria-label='Middle Whiteboard Video Preview and Creator']").scroll_into_view_if_needed()
+        time.sleep(2.2)
+        page.screenshot(path="test-artifacts/up_01_story_preview.png")
 
         # Switch to Voiceover से Video tab and generate synced whiteboard video
         page.click("button:has-text('Voiceover से Video')")

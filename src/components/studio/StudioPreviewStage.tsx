@@ -84,11 +84,18 @@ export const StudioPreviewStage: React.FC<StudioPreviewStageProps> = ({
     [project, playhead]
   );
 
-  const activeSub = useMemo(() => {
+  const activeSubCue = useMemo(() => {
     const cue = (project.subtitles ?? []).find(
       (s) => playhead >= s.startTime && playhead <= s.endTime
     );
-    return cue?.text ?? '';
+    return cue
+      ? {
+          text: cue.text,
+          startTime: cue.startTime,
+          endTime: cue.endTime,
+          currentTime: playhead,
+        }
+      : undefined;
   }, [project.subtitles, playhead]);
 
   return (
@@ -181,7 +188,7 @@ export const StudioPreviewStage: React.FC<StudioPreviewStageProps> = ({
             selectedElementIds={mode === 'select' ? selectedElementIds : []}
             showSelectionBox={!isPlaying && mode === 'select'}
             editorMode={!isPlaying && !isFullscreen}
-            subtitleText={activeSub}
+            subtitleCue={activeSubCue}
             previewScale={previewScale}
             className={`${
               isFullscreen ? 'max-h-[75dvh] max-w-[94vw]' : 'max-h-[188px] sm:max-h-[236px] lg:max-h-[296px] max-w-full'

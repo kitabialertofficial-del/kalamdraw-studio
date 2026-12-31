@@ -11,6 +11,12 @@ interface Props {
   showSelectionBox?: boolean;
   editorMode?: boolean;
   subtitleText?: string;
+  subtitleCue?: {
+    text: string;
+    startTime: number;
+    endTime: number;
+    currentTime: number;
+  };
   previewScale?: number;
   className?: string;
   onPointerDown?: (e: React.PointerEvent<HTMLCanvasElement>, coords: { x: number; y: number }) => void;
@@ -28,6 +34,7 @@ export const StudioCanvasPreview: React.FC<Props> = ({
   showSelectionBox = false,
   editorMode = false,
   subtitleText,
+  subtitleCue,
   previewScale = 1,
   className = '',
   onPointerDown,
@@ -53,6 +60,7 @@ export const StudioCanvasPreview: React.FC<Props> = ({
       editorMode,
       projectOverlays: editorMode ? project : undefined,
       showSubtitles: subtitleText,
+      subtitleCue,
     });
   }, [
     project,
@@ -63,6 +71,7 @@ export const StudioCanvasPreview: React.FC<Props> = ({
     showSelectionBox,
     editorMode,
     subtitleText,
+    subtitleCue,
     renderW,
     renderH,
   ]);

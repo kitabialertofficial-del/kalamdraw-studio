@@ -2,7 +2,11 @@ import React, { useState } from 'react';
 import { FileUp, Play, Sparkles, Wand2 } from 'lucide-react';
 import { useStudioStore } from '../store/useStudioStore';
 import { generateStoryboardFromScript, parseScriptFile } from '../services/scriptAutomation';
-import type { BoardBackgroundType } from '../types/studio';
+import type { BoardBackgroundType, HandStyleId } from '../types/studio';
+
+const SAMPLE_STORY_SCRIPT = `रोहन रोजाना साइकिल से अपने स्कूल जाता है।
+रास्ते में हरे पेड़ और सुनहरी धूप चमकती है।
+स्कूल पहुंचकर वह किताबें पढ़ता है और मन लगाकर सीखता है।`;
 
 const SAMPLE_HINDI_SCRIPT = `शिक्षा और किताबें हमारे जीवन की सबसे बड़ी शक्ति हैं।
 एक अच्छा विचार बल्ब की तरह अंधेरे में रोशनी दिखाता है।
@@ -26,9 +30,10 @@ export const ScriptStudioScreen: React.FC = () => {
   } = useStudioStore();
 
   const [script, setScript] = useState(
-    currentProject?.scriptSource || SAMPLE_HINDI_SCRIPT
+    currentProject?.scriptSource || SAMPLE_STORY_SCRIPT
   );
   const [boardType, setBoardType] = useState<BoardBackgroundType>('whiteboard');
+  const [handStyle, setHandStyle] = useState<HandStyleId>('right-marker-hand');
   const [generateVoice, setGenerateVoice] = useState(true);
   const [allowOnlineAssets, setAllowOnlineAssets] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -61,6 +66,7 @@ export const ScriptStudioScreen: React.FC = () => {
 
       const result = await generateStoryboardFromScript(proj, script, {
         backgroundType: boardType,
+        handStyle,
         generateVoiceover: generateVoice,
         allowOnlineAssets,
         localLlmEndpoint: settings.localLlmEndpoint,
@@ -119,6 +125,13 @@ export const ScriptStudioScreen: React.FC = () => {
           </span>
           <button
             type="button"
+            onClick={() => setScript(SAMPLE_STORY_SCRIPT)}
+            className="rounded-lg bg-sky-500/15 text-sky-600 dark:text-sky-300 border border-sky-400/30 hover:bg-sky-500/25 px-3 py-1.5 text-xs font-semibold cursor-pointer"
+          >
+            रोहन स्कूल कहानी (Story)
+          </button>
+          <button
+            type="button"
             onClick={() => setScript(SAMPLE_HINDI_SCRIPT)}
             className="rounded-lg bg-slate-100 dark:bg-slate-700 hover:bg-slate-200 px-3 py-1.5 text-xs font-semibold cursor-pointer"
           >
@@ -142,7 +155,7 @@ export const ScriptStudioScreen: React.FC = () => {
           className="w-full rounded-xl border border-slate-300 dark:border-slate-600 bg-transparent p-3.5 text-base leading-relaxed font-sans"
         />
 
-        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
           <div>
             <label htmlFor="script-board" className="block text-xs font-semibold mb-1">
               Board Style
@@ -158,6 +171,23 @@ export const ScriptStudioScreen: React.FC = () => {
               <option value="notebook">Notebook Paper</option>
               <option value="grid">Grid Paper</option>
               <option value="kraft">Kraft Paper</option>
+            </select>
+          </div>
+
+          <div>
+            <label htmlFor="script-hand" className="block text-xs font-semibold mb-1">
+              Drawing Hand
+            </label>
+            <select
+              id="script-hand"
+              value={handStyle}
+              onChange={(e) => setHandStyle(e.target.value as HandStyleId)}
+              className="w-full rounded-xl border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-900 px-3 py-2 text-sm"
+            >
+              <option value="right-marker-hand">Right Hand (Marker)</option>
+              <option value="left-marker-hand">Left Hand (Marker)</option>
+              <option value="right-pencil-hand">Right Hand (Pencil)</option>
+              <option value="cursor-pen">Minimal Pen Pointer</option>
             </select>
           </div>
 

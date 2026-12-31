@@ -114,9 +114,16 @@ function resolveTimeWindow(project: WhiteboardProject, options: AdvancedExportOp
   return { start: 0, end: total };
 }
 
-function findActiveSubtitle(project: WhiteboardProject, globalTime: number): string | undefined {
+function findActiveSubtitleCue(project: WhiteboardProject, globalTime: number) {
   const cue = project.subtitles.find((s) => globalTime >= s.startTime && globalTime <= s.endTime);
-  return cue?.text;
+  return cue
+    ? {
+        text: cue.text,
+        startTime: cue.startTime,
+        endTime: cue.endTime,
+        currentTime: globalTime,
+      }
+    : undefined;
 }
 
 async function waitWhilePaused(cb: DesktopExportCallbacks): Promise<boolean> {
@@ -294,8 +301,10 @@ export async function exportProjectOnDesktop(
       const t = windowRange.start + (f / stepFrames) * renderDuration;
       const resolved = resolveSceneAtGlobalTime(project, t);
       if (resolved) {
+        const subCue = options.includeSubtitles ? findActiveSubtitleCue(project, t) : undefined;
         renderSceneAtTime(ctx, resolved.scene, resolved.sceneLocalTime, project.canvasWidth, project.canvasHeight, {
-          showSubtitles: options.includeSubtitles ? findActiveSubtitle(project, t) : undefined,
+          showSubtitles: subCue?.text,
+          subtitleCue: subCue,
         });
       }
       const pngBlob = await new Promise<Blob>((res, rej) =>
@@ -507,7 +516,7 @@ async function renderWithMp4WebCodecs(
     const resolved = resolveSceneAtGlobalTime(project, t);
     if (resolved) {
       renderSceneAtTime(ctx, resolved.scene, resolved.sceneLocalTime, project.canvasWidth, project.canvasHeight, {
-        showSubtitles: includeSubtitles ? findActiveSubtitle(project, t) : undefined,
+        subtitleCue: includeSubtitles ? findActiveSubtitleCue(project, t) : undefined,
       });
     }
 
@@ -627,7 +636,7 @@ async function renderWithWebmWebCodecs(
     const resolved = resolveSceneAtGlobalTime(project, t);
     if (resolved) {
       renderSceneAtTime(ctx, resolved.scene, resolved.sceneLocalTime, project.canvasWidth, project.canvasHeight, {
-        showSubtitles: includeSubtitles ? findActiveSubtitle(project, t) : undefined,
+        subtitleCue: includeSubtitles ? findActiveSubtitleCue(project, t) : undefined,
       });
     }
     const vf = new VideoFrame(canvas, { timestamp: f * frameDurationUs, duration: frameDurationUs });
@@ -691,7 +700,7 @@ async function renderWithMediaRecorderFallback(
     const resolved = resolveSceneAtGlobalTime(project, t);
     if (resolved) {
       renderSceneAtTime(ctx, resolved.scene, resolved.sceneLocalTime, project.canvasWidth, project.canvasHeight, {
-        showSubtitles: includeSubtitles ? findActiveSubtitle(project, t) : undefined,
+        subtitleCue: includeSubtitles ? findActiveSubtitleCue(project, t) : undefined,
       });
     }
     emit({

@@ -11,6 +11,7 @@ import {
 } from '../engine/svgPathEngine';
 import { generateProceduralByConcept } from '../engine/proceduralGenerator';
 import { discoverAssets } from '../services/assetIntelligence';
+import { analyzeLineToVisualPlan } from '../engine/storyComposer';
 import {
   analyzeScript,
   generateStoryboardFromScript,
@@ -308,5 +309,37 @@ describe('KalamDraw Studio — Regression & Upgraded Features Suite', () => {
     expect(voBoard.subtitles.length).toBe(2);
     expect(voBoard.audioClips.length).toBe(1);
     expect(voBoard.audioClips[0].track).toBe('voice');
+  });
+
+  it('Extracts line-by-line story elements (Rohan cycling to school) with left/right hand & crisp board text', async () => {
+    const line = 'रोहन रोजाना साइकिल से अपने स्कूल जाता है।';
+    const plan = await analyzeLineToVisualPlan(line, false);
+    const visualNames = [
+      plan.backdropAsset?.name,
+      plan.primaryAsset?.name,
+      plan.secondaryAsset?.name,
+    ].filter(Boolean);
+
+    expect(plan.primaryAsset?.paths.length).toBeGreaterThan(0);
+    expect(visualNames.some((n) => (n || '').includes('Cycling') || (n || '').includes('Bicycle'))).toBe(true);
+    expect(visualNames.some((n) => (n || '').includes('School'))).toBe(true);
+    expect(plan.headline.split(/\s+/).length).toBeLessThanOrEqual(5);
+
+    const proj = createStarterProject('Rohan Story', 'hi', '16:9');
+    const storyboard = await generateStoryboardFromScript(proj, line, {
+      generateVoiceover: false,
+      allowOnlineAssets: false,
+      handStyle: 'left-marker-hand',
+    });
+
+    expect(storyboard.scenes.length).toBe(1);
+    const scene = storyboard.scenes[0];
+    const visualElements = scene.elements.filter((e) => e.kind === 'svg' || e.kind === 'procedural');
+    const textElements = scene.elements.filter((e) => e.kind === 'text');
+    expect(visualElements.length).toBeGreaterThanOrEqual(2);
+    expect(textElements.length).toBe(1);
+    expect(textElements[0].text).not.toBe(line);
+    expect(visualElements.every((el) => el.handStyle === 'left-marker-hand')).toBe(true);
+    expect(storyboard.subtitles[0].text).toBe(line);
   });
 });

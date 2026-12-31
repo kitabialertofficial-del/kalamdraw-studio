@@ -35,7 +35,10 @@ import {
   decodeAudioClipToBuffer,
   synthesizeOfflineNarrationWav,
 } from '../services/voiceStudio';
-import type { BoardBackgroundType } from '../types/studio';
+import type { BoardBackgroundType, HandStyleId } from '../types/studio';
+
+const DEFAULT_STORY_SCRIPT =
+  'रोहन रोजाना साइकिल से अपने स्कूल जाता है।\nरास्ते में हरे पेड़ और सुनहरी धूप चमकती है।\nस्कूल पहुंचकर वह किताबें पढ़ता है और सीखता है।';
 
 function formatClock(sec: number, fps: number): string {
   const s = Math.max(0, sec);
@@ -70,10 +73,10 @@ export const HomeScreen: React.FC = () => {
   const [lowStorageMb, setLowStorageMb] = useState<number | null>(null);
   const [builderMode, setBuilderMode] = useState<'script' | 'voiceover'>('script');
   const [scriptText, setScriptText] = useState(
-    currentProject?.scriptSource ||
-      'शिक्षा और किताबें हमारे जीवन की सबसे बड़ी शक्ति हैं।\nएक अच्छा विचार बल्ब की तरह अंधेरे में रोशनी दिखाता है।'
+    currentProject?.scriptSource || DEFAULT_STORY_SCRIPT
   );
   const [boardStyle, setBoardStyle] = useState<BoardBackgroundType>('whiteboard');
+  const [handStyle, setHandStyle] = useState<HandStyleId>('right-marker-hand');
   const [autoVoice, setAutoVoice] = useState(true);
   const [busy, setBusy] = useState(false);
 
@@ -185,14 +188,22 @@ export const HomeScreen: React.FC = () => {
         : null,
     [currentProject, playhead]
   );
-  const activeSubtitle = useMemo(() => {
-    if (!currentProject) return '';
-    return (
-      (currentProject.subtitles ?? []).find(
-        (s) => playhead >= s.startTime && playhead <= s.endTime
-      )?.text ?? ''
+  const activeSubtitleCue = useMemo(() => {
+    if (!currentProject) return undefined;
+    const cue = (currentProject.subtitles ?? []).find(
+      (s) => playhead >= s.startTime && playhead <= s.endTime
     );
+    return cue
+      ? {
+          text: cue.text,
+          startTime: cue.startTime,
+          endTime: cue.endTime,
+          currentTime: playhead,
+        }
+      : undefined;
   }, [currentProject, playhead]);
+
+  const activeSubtitle = activeSubtitleCue?.text ?? '';
 
   const handleImportScript = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -221,6 +232,7 @@ export const HomeScreen: React.FC = () => {
       }
       const res = await generateStoryboardFromScript(proj, scriptText, {
         backgroundType: boardStyle,
+        handStyle,
         generateVoiceover: autoVoice,
         localLlmEndpoint: settings.localLlmEndpoint,
       });
@@ -232,7 +244,8 @@ export const HomeScreen: React.FC = () => {
         audioClips: [...p.audioClips.filter((c) => c.track !== 'voice'), ...res.audioClips],
       }));
       if (res.scenes[0]) setActiveScene(res.scenes[0].id);
-      setPlayhead(0);
+      setPlayhead(0.2);
+      setIsPlaying(true);
       showToast(`Video ready in preview: ${res.scenes.length} whiteboard scenes created!`);
     } finally {
       setBusy(false);
@@ -344,6 +357,7 @@ export const HomeScreen: React.FC = () => {
       const res = await generateStoryboardFromVoiceover(proj, activeVoice, {
         transcriptHint: voTranscript,
         backgroundType: boardStyle,
+        handStyle,
       });
 
       updateCurrentProject((p) => ({
@@ -354,7 +368,8 @@ export const HomeScreen: React.FC = () => {
         audioClips: [...p.audioClips.filter((c) => c.track !== 'voice'), ...res.audioClips],
       }));
       if (res.scenes[0]) setActiveScene(res.scenes[0].id);
-      setPlayhead(0);
+      setPlayhead(0.2);
+      setIsPlaying(true);
       showToast(`Created ${res.scenes.length} voiceover-synced scenes in preview!`);
     } finally {
       setBusy(false);
@@ -523,6 +538,7 @@ export const HomeScreen: React.FC = () => {
                 scene={resolved.scene}
                 sceneTime={resolved.sceneLocalTime}
                 subtitleText={activeSubtitle}
+                subtitleCue={activeSubtitleCue}
                 previewScale={0.75}
                 className="max-h-[250px] sm:max-h-[300px] max-w-full rounded-lg shadow-2xl ring-1 ring-white/10"
               />
@@ -586,21 +602,33 @@ export const HomeScreen: React.FC = () => {
         {/* Quick Whiteboard Video Builder: Script se Video & Voiceover se Video */}
         <div className="lg:col-span-5 rounded-2xl border border-slate-200 dark:border-slate-700/80 bg-white dark:bg-[#14171e] p-4 flex flex-col justify-between gap-3">
           <div className="space-y-3">
-            <div className="flex items-center justify-between gap-2">
+            <div className="flex flex-wrap items-center justify-between gap-2">
               <h2 className="text-sm font-bold flex items-center gap-1.5">
                 <Wand2 className="w-4 h-4 text-sky-400" />
                 <span>Create Whiteboard Video</span>
               </h2>
-              <select
-                value={boardStyle}
-                onChange={(e) => setBoardStyle(e.target.value as BoardBackgroundType)}
-                aria-label="Board Style"
-                className="rounded-lg border border-slate-300 dark:border-slate-600 bg-transparent px-2 py-1 text-xs font-semibold"
-              >
-                <option value="whiteboard">Whiteboard</option>
-                <option value="blackboard">Blackboard</option>
-                <option value="notebook">Notebook Paper</option>
-              </select>
+              <div className="flex items-center gap-1.5">
+                <select
+                  value={handStyle}
+                  onChange={(e) => setHandStyle(e.target.value as HandStyleId)}
+                  aria-label="Drawing Hand"
+                  className="rounded-lg border border-slate-300 dark:border-slate-600 bg-transparent px-2 py-1 text-xs font-semibold"
+                >
+                  <option value="right-marker-hand">Right Hand</option>
+                  <option value="left-marker-hand">Left Hand</option>
+                  <option value="right-pencil-hand">Pencil Hand</option>
+                </select>
+                <select
+                  value={boardStyle}
+                  onChange={(e) => setBoardStyle(e.target.value as BoardBackgroundType)}
+                  aria-label="Board Style"
+                  className="rounded-lg border border-slate-300 dark:border-slate-600 bg-transparent px-2 py-1 text-xs font-semibold"
+                >
+                  <option value="whiteboard">Whiteboard</option>
+                  <option value="blackboard">Blackboard</option>
+                  <option value="notebook">Notebook Paper</option>
+                </select>
+              </div>
             </div>
 
             {/* Mode Switch: Script to Video vs Voiceover to Video */}
@@ -635,6 +663,26 @@ export const HomeScreen: React.FC = () => {
 
             {builderMode === 'script' ? (
               <div className="space-y-2.5 text-xs">
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => setScriptText(DEFAULT_STORY_SCRIPT)}
+                    className="rounded-lg bg-sky-500/15 text-sky-400 border border-sky-400/30 hover:bg-sky-500/25 px-2.5 py-1 text-[11px] font-semibold cursor-pointer"
+                  >
+                    रोहन स्कूल कहानी (Story)
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setScriptText(
+                        'Every big idea starts with a single bright spark.\nModern tools help students learn faster from anywhere.'
+                      )
+                    }
+                    className="rounded-lg bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 px-2.5 py-1 text-[11px] font-semibold cursor-pointer"
+                  >
+                    English Sample
+                  </button>
+                </div>
                 <textarea
                   rows={5}
                   value={scriptText}

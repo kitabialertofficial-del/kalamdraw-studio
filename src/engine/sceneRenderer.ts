@@ -279,6 +279,12 @@ export function renderSceneAtTime(
     selectedElementId?: string | null;
     selectedElementIds?: string[];
     showSubtitles?: string;
+    subtitleCue?: {
+      text: string;
+      startTime: number;
+      endTime: number;
+      currentTime: number;
+    };
     showSelectionBox?: boolean;
     editorMode?: boolean;
     projectOverlays?: WhiteboardProject;
@@ -380,7 +386,8 @@ export function renderSceneAtTime(
     let drawProgress = 1;
     let eraseProgress = 0;
     if (el.drawDuration > 0) {
-      drawProgress = Math.max(0, Math.min(1, (rawRel * speed) / el.drawDuration));
+      const ratio = (rawRel * speed) / el.drawDuration;
+      drawProgress = Math.max(rawRel >= 0 ? 0.06 : 0, Math.min(1, ratio));
     }
     if (el.eraseDuration > 0 && rawRel > el.drawDuration + el.holdDuration) {
       eraseProgress = Math.max(
@@ -530,9 +537,15 @@ export function renderSceneAtTime(
     renderEditorWorkspaceOverlays(ctx, cw, ch, sx, sy, canonicalWidth, canonicalHeight, proj);
   }
 
-  // Subtitle overlay
-  if (options?.showSubtitles) {
-    renderSubtitleOverlay(ctx, cw, ch, options.showSubtitles);
+  // Animated Subtitle / Caption overlay
+  if (options?.subtitleCue?.text || options?.showSubtitles) {
+    const cue = options.subtitleCue ?? {
+      text: options.showSubtitles!,
+      startTime: 0,
+      endTime: Math.max(1, scene.duration),
+      currentTime: sceneTime,
+    };
+    renderSubtitleOverlay(ctx, cw, ch, cue);
   }
 
   ctx.restore();
@@ -932,29 +945,94 @@ function renderSubtitleOverlay(
   ctx: CanvasRenderingContext2D,
   cw: number,
   ch: number,
-  subtitle: string
+  cue: { text: string; startTime: number; endTime: number; currentTime: number }
 ): void {
+  const subtitle = cue.text.trim();
+  if (!subtitle) return;
+
   ctx.save();
-  const fontSize = Math.max(16, Math.round(ch * 0.036));
-  ctx.font = `600 ${fontSize}px "Noto Sans Devanagari", "Inter", sans-serif`;
-  ctx.textAlign = 'center';
+  const cueDur = Math.max(0.4, cue.endTime - cue.startTime);
+  const rel = Math.max(0, cue.currentTime - cue.startTime);
+  const progress = Math.max(0, Math.min(1, rel / cueDur));
+  // Smooth entrance animation over first 0.25s
+  const enterT = Math.min(1, rel / 0.22);
+  const slideOffset = (1 - enterT) * 14;
+  ctx.globalAlpha *= 0.25 + 0.75 * enterT;
+
+  const fontSize = Math.max(16, Math.round(ch * 0.038));
+  ctx.font = `700 ${fontSize}px "Noto Sans Devanagari", "Kalam", "Inter", sans-serif`;
   ctx.textBaseline = 'middle';
 
-  const padX = Math.round(fontSize * 0.9);
-  const padY = Math.round(fontSize * 0.45);
-  const metrics = ctx.measureText(subtitle);
-  const boxW = Math.min(cw * 0.9, metrics.width + padX * 2);
+  // Keep Devanagari conjuncts & matras completely intact by splitting on whitespace only
+  const words = subtitle.split(/\s+/).filter(Boolean);
+  const activeWordIdx = Math.min(
+    words.length - 1,
+    Math.floor(progress * words.length)
+  );
+
+  // Build visible single-line window (up to ~7 words around active word so captions never overflow)
+  const maxWordsWindow = 7;
+  const half = Math.floor(maxWordsWindow / 2);
+  let winStart = Math.max(0, activeWordIdx - half);
+  const winEnd = Math.min(words.length, winStart + maxWordsWindow);
+  if (winEnd - winStart < maxWordsWindow) {
+    winStart = Math.max(0, winEnd - maxWordsWindow);
+  }
+  const visibleWords = words.slice(winStart, winEnd);
+  const localActiveIdx = activeWordIdx - winStart;
+
+  const spaceW = Math.max(6, Math.round(fontSize * 0.34));
+  const wordWidths = visibleWords.map((w) => ctx.measureText(w).width);
+  const totalWordsW =
+    wordWidths.reduce((sum, w) => sum + w, 0) +
+    Math.max(0, visibleWords.length - 1) * spaceW;
+
+  const padX = Math.round(fontSize * 1.0);
+  const padY = Math.round(fontSize * 0.48);
+  const maxBoxW = cw * 0.92;
+  const boxW = Math.min(maxBoxW, totalWordsW + padX * 2);
   const boxH = fontSize + padY * 2;
   const x = (cw - boxW) / 2;
-  const y = ch - boxH - Math.round(ch * 0.045);
+  const y = ch - boxH - Math.round(ch * 0.04) + slideOffset;
 
-  ctx.fillStyle = 'rgba(15, 23, 42, 0.82)';
+  // Backdrop pill with subtle sky rim glow
+  ctx.fillStyle = 'rgba(11, 15, 25, 0.88)';
+  ctx.strokeStyle = 'rgba(56, 189, 248, 0.45)';
+  ctx.lineWidth = 1.5;
   ctx.beginPath();
-  ctx.roundRect(x, y, boxW, boxH, 10);
+  ctx.roundRect(x, y, boxW, boxH, 14);
   ctx.fill();
+  ctx.stroke();
 
-  ctx.fillStyle = '#f8fafc';
-  ctx.fillText(subtitle, cw / 2, y + boxH / 2, cw * 0.86);
+  // Render words inside backdrop pill, clamping scale if needed for wide screens
+  const contentScale = totalWordsW > maxBoxW - padX * 2 ? (maxBoxW - padX * 2) / totalWordsW : 1;
+  ctx.save();
+  ctx.translate(cw / 2, y + boxH / 2);
+  ctx.scale(contentScale, contentScale);
+
+  let drawX = -totalWordsW / 2;
+  ctx.textAlign = 'left';
+  for (let i = 0; i < visibleWords.length; i++) {
+    const w = visibleWords[i];
+    const ww = wordWidths[i];
+    const isCurrent = i === localActiveIdx;
+    const isSpoken = i < localActiveIdx;
+
+    if (isCurrent) {
+      // Animated active word highlight pill
+      ctx.fillStyle = '#0ea5e9';
+      ctx.beginPath();
+      ctx.roundRect(drawX - 6, -fontSize * 0.62, ww + 12, fontSize * 1.24, 7);
+      ctx.fill();
+      ctx.fillStyle = '#090d16';
+    } else {
+      ctx.fillStyle = isSpoken ? '#f8fafc' : '#cbd5e1';
+    }
+
+    ctx.fillText(w, drawX, 1);
+    drawX += ww + spaceW;
+  }
+  ctx.restore();
   ctx.restore();
 }
 

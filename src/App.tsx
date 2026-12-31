@@ -240,7 +240,7 @@ export const App: React.FC = () => {
         <div
           role="status"
           aria-live="polite"
-          className="pointer-events-none fixed top-14 right-3 z-50 rounded-xl border border-sky-500/40 bg-[#181d28]/95 text-slate-100 px-3.5 py-2 text-xs sm:text-sm font-medium shadow-xl backdrop-blur-md"
+          className="pointer-events-none fixed bottom-20 md:bottom-5 left-1/2 -translate-x-1/2 z-50 max-w-[92vw] text-center rounded-xl border border-sky-500/40 bg-[#181d28]/95 text-slate-100 px-3.5 py-2 text-xs sm:text-sm font-medium shadow-xl backdrop-blur-md"
         >
           {toastMessage}
         </div>

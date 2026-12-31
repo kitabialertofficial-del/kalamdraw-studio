@@ -57,27 +57,27 @@ export function drawAnimatedHand({
 
   // Subtle organic writing oscillation when moving
   const wobble = Math.sin(timeSec * 22) * 0.025;
-  const isLeft = handStyle === 'left-marker-hand';
+  const isLeft = handStyle.startsWith('left-');
   const baseScale = scale * (Math.min(ctx.canvas.width, ctx.canvas.height) / 720);
 
   if (handStyle === 'stylus-cursor') {
     ctx.scale(baseScale, baseScale);
     // Clean geometric stylus nib fallback
-    ctx.rotate(-0.45 + wobble);
+    ctx.rotate(-0.35 + wobble);
     ctx.shadowColor = 'rgba(15, 23, 42, 0.28)';
     ctx.shadowBlur = 8;
     ctx.shadowOffsetY = 4;
 
     ctx.beginPath();
     ctx.moveTo(0, 0);
-    ctx.lineTo(14, -36);
-    ctx.lineTo(26, -30);
+    ctx.lineTo(14, 36);
+    ctx.lineTo(26, 30);
     ctx.closePath();
     ctx.fillStyle = strokeColor || '#0f172a';
     ctx.fill();
 
     ctx.beginPath();
-    ctx.roundRect(14, -120, 14, 88, 6);
+    ctx.roundRect(14, 32, 14, 88, 6);
     ctx.fillStyle = '#334155';
     ctx.fill();
 
@@ -89,8 +89,10 @@ export function drawAnimatedHand({
     return;
   }
 
+  // Offset slightly downward (+6px) so hand stays underneath drawn lines
+  ctx.translate(0, 4);
   ctx.scale((isLeft ? -1 : 1) * baseScale, baseScale);
-  const clampedAngle = Math.max(-0.35, Math.min(0.35, angleRad * 0.15)) + wobble;
+  const clampedAngle = Math.max(-0.28, Math.min(0.28, angleRad * 0.12)) + wobble;
   ctx.rotate(clampedAngle);
 
   // Drop shadow on whiteboard surface
@@ -101,9 +103,9 @@ export function drawAnimatedHand({
 
   const toolColor = getToolBodyColor(toolStyle, strokeColor);
 
-  // 1. Drawing instrument tip at (0, 0) extending diagonally up-right
+  // 1. Drawing instrument tip at (0, 0) extending diagonally down-right inside hand grip
   ctx.save();
-  ctx.rotate(-0.62);
+  ctx.rotate(2.25);
 
   if (toolStyle === 'chalk') {
     // Chalk stick
