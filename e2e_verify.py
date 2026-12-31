@@ -1,0 +1,140 @@
+import subprocess
+import time
+import os
+from playwright.sync_api import sync_playwright
+
+os.makedirs("test-artifacts", exist_ok=True)
+
+server = subprocess.Popen(
+    ["npx", "vite", "preview", "--port", "4173", "--host", "127.0.0.1", "--bypass-lock"],
+    stdout=subprocess.PIPE,
+    stderr=subprocess.PIPE,
+)
+time.sleep(2.5)
+
+errors = []
+try:
+    with sync_playwright() as p:
+        browser = p.chromium.launch(
+            executable_path="/usr/bin/google-chrome",
+            headless=True,
+            args=["--no-sandbox", "--disable-gpu-sandbox", "--use-gl=angle", "--use-angle=swiftshader"],
+        )
+        context = browser.new_context(viewport={"width": 412, "height": 915})
+        page = context.new_page()
+        page.on("pageerror", lambda err: errors.append(f"PAGEERROR: {err}"))
+        page.on("console", lambda msg: errors.append(f"CONSOLE_ERR: {msg.text}") if msg.type == "error" else None)
+
+        # 1. Home Screen with 3-Zone Header & Middle Video Preview (Mobile & Desktop)
+        page.goto("http://127.0.0.1:4173/", wait_until="networkidle")
+        page.wait_for_selector("header[aria-label='Studio Header']")
+        page.wait_for_selector("section[aria-label='Middle Whiteboard Video Preview and Creator']")
+
+        # Generate Script Video right inside Middle Builder
+        page.click("button:has-text('Generate Video from Script')")
+        page.wait_for_selector("text=Video ready in preview:", timeout=10000)
+
+        # Switch to Voiceover से Video tab and generate synced whiteboard video
+        page.click("button:has-text('Voiceover से Video')")
+        page.fill("textarea[aria-label='Voiceover Transcript or Topics']", "लैपटॉप और एआई तकनीक से छात्र तेजी से सीखते हैं।\nसफलता के लिए समय प्रबंधन जरूरी है।")
+        page.click("button:has-text('Generate Video from Voiceover')")
+        page.wait_for_selector("text=voiceover-synced scenes in preview", timeout=10000)
+        page.screenshot(path="test-artifacts/up_01_home.png")
+
+        # Desktop screenshot showing 3-zone header + Right Dropdown + Middle Video Preview
+        page.set_viewport_size({"width": 1280, "height": 800})
+        page.click("button[aria-label='Studio Workflow Dropdown']")
+        page.wait_for_selector("div[aria-label='Studio Workflow Options']")
+        page.screenshot(path="test-artifacts/up_01_home_desktop_menu.png")
+
+        # Verify Right Dropdown Option 1: Script Studio shows ONLY Script Studio (no mobile bottom nav)
+        page.click("button[role='menuitem']:has-text('1. Script Studio')")
+        page.wait_for_selector("text=AI Script-to-Video Studio")
+        assert page.locator("nav[aria-label='Mobile Bottom Navigation']").count() == 0, "Script Studio should hide bottom nav!"
+        page.screenshot(path="test-artifacts/up_01b_script_only.png")
+
+        # Test Center Header Analysis Modal & Generate Modal
+        page.click("button[aria-label='Script and Project Analysis']")
+        page.wait_for_selector("dialog[aria-label='Script and Project Analysis']")
+        page.click("button[aria-label='Close Analysis']")
+
+        page.click("button[aria-label='Generate Whiteboard Video']")
+        page.wait_for_selector("dialog[aria-label='Generate Whiteboard Video']")
+        page.click("button[aria-label='Close Generate Modal']")
+
+        # Test Left Side Export & All Options Dropdown
+        page.click("button[aria-label='Export and All Options Menu']")
+        page.wait_for_selector("div[aria-label='Export and Studio Options']")
+        page.screenshot(path="test-artifacts/up_01c_left_dropdown.png")
+        page.click("button[aria-label='Export and All Options Menu']")
+
+        # Open Right Dropdown Option 2: Whiteboard Canvas (NLE Mobile + Desktop)
+        page.set_viewport_size({"width": 412, "height": 915})
+        page.click("button[aria-label='Studio Workflow Dropdown']")
+        page.click("button[role='menuitem']:has-text('2. Whiteboard Canvas')")
+        page.wait_for_selector("header[aria-label='Studio Top Navigation']")
+        page.wait_for_selector("section[aria-label='Video Preview Stage']")
+        page.wait_for_selector("section[aria-label='Multi-Track Timeline']")
+        page.wait_for_selector("nav[aria-label='Bottom Editing Toolbar']")
+
+        page.click("div[aria-label='Aspect Ratio Switcher'] >> button:has-text('9:16')")
+        page.click("div[aria-label='Aspect Ratio Switcher'] >> button:has-text('16:9')")
+        page.click("nav[aria-label='Bottom Editing Toolbar'] >> button:has-text('Text')")
+        page.click("button:has-text('Add Text')")
+        page.wait_for_selector("aside[aria-label='Contextual Editing Inspector']")
+        time.sleep(0.4)
+        page.screenshot(path="test-artifacts/up_02_nle_mobile.png")
+        page.click("button[aria-label='Close Contextual Panel']")
+        page.click("button[aria-label='Collapse Tool Sheet']")
+
+        page.set_viewport_size({"width": 1280, "height": 800})
+        time.sleep(0.3)
+        page.screenshot(path="test-artifacts/up_02_nle_desktop.png")
+        page.set_viewport_size({"width": 412, "height": 915})
+
+        # Open Right Dropdown Option 4: Assets & Download
+        page.click("button[aria-label='Studio Workflow Dropdown']")
+        page.click("button[role='menuitem']:has-text('4. Assets & Download')")
+        page.wait_for_selector("text=Asset Intelligence, Downloads & Batch Import")
+        page.locator("button[title='Favorite Asset']").first.click()
+        page.click("button:has-text('★ Favorites')")
+        page.locator("button[title='Preview Asset']").first.click()
+        page.wait_for_selector("dialog")
+        page.click("button[aria-label='Close Preview']")
+        page.screenshot(path="test-artifacts/up_03_assets_favorites.png")
+
+        # Open Right Dropdown Option 3: Voice Studio
+        page.click("button[aria-label='Studio Workflow Dropdown']")
+        page.click("button[role='menuitem']:has-text('3. Voice Studio')")
+        page.wait_for_selector("text=Free Voice & Audio Studio")
+        page.click("text=Generate Voice Track")
+
+        # Left Dropdown -> Timeline Editor
+        page.click("button[aria-label='Export and All Options Menu']")
+        page.click("button[role='menuitem']:has-text('Timeline Editor')")
+        page.wait_for_selector("text=Markers:")
+        page.click("button:has-text('Add Marker')")
+        page.click("button[aria-label='Next Frame']")
+        page.screenshot(path="test-artifacts/up_04_timeline_pro.png")
+
+        # Right Dropdown Option 5: Export & QC -> Real MP4
+        page.click("button[aria-label='Studio Workflow Dropdown']")
+        page.click("button[role='menuitem']:has-text('5. Export & QC')")
+        page.wait_for_selector("text=Video Export, Compression & QC")
+        page.click("button:has-text('Run Pre-Flight QC')")
+        page.wait_for_selector("text=Pre-Flight Quality Control")
+        page.select_option("#exp-res", "720p")
+        page.select_option("#exp-fps", "24")
+        page.click("button:has-text('Export MP4 Now')")
+        page.wait_for_selector("text=Ready to Download", timeout=90000)
+        dl_href = page.get_attribute("a[download$='.mp4']", "href")
+        assert dl_href and dl_href.startswith("blob:"), f"Expected blob URL, got {dl_href}"
+        page.screenshot(path="test-artifacts/up_05_export_qc.png")
+
+        browser.close()
+finally:
+    server.terminate()
+
+print("E2E_ERRORS:", len(errors))
+for e in errors:
+    print(e)

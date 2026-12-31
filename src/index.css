@@ -1,0 +1,153 @@
+@import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *, [data-theme="dark"], [data-theme="dark"] *));
+
+:root {
+  color-scheme: light dark;
+
+  --surface-canvas-light: #f4f5f7;
+  --surface-canvas-dark: #0c0e12;
+  --surface-panel-light: #ffffff;
+  --surface-panel-dark: #14171e;
+  --surface-elevated-light: #e9ecf1;
+  --surface-elevated-dark: #1c2029;
+  --text-primary-light: #11141a;
+  --text-primary-dark: #f2f4f8;
+  --text-muted-light: #525b6c;
+  --text-muted-dark: #8e98aa;
+  --border-subtle-light: #d1d6e0;
+  --border-subtle-dark: #272c38;
+  --accent-primary-light: #0284c7;
+  --accent-primary-dark: #0ea5e9;
+  --accent-warm-light: #d97706;
+  --accent-warm-dark: #f59e0b;
+
+  --bg-app: light-dark(var(--surface-canvas-light), var(--surface-canvas-dark));
+  --bg-panel: light-dark(var(--surface-panel-light), var(--surface-panel-dark));
+  --bg-elevated: light-dark(var(--surface-elevated-light), var(--surface-elevated-dark));
+  --fg-primary: light-dark(var(--text-primary-light), var(--text-primary-dark));
+  --fg-muted: light-dark(var(--text-muted-light), var(--text-muted-dark));
+  --fg-secondary: var(--fg-muted);
+  --border-color: light-dark(var(--border-subtle-light), var(--border-subtle-dark));
+  --border-subtle: var(--border-color);
+  --accent: light-dark(var(--accent-primary-light), var(--accent-primary-dark));
+  --accent-warm: light-dark(var(--accent-warm-light), var(--accent-warm-dark));
+
+  --target-size: 32px;
+  --safe-top: env(safe-area-inset-top, 0px);
+  --safe-bottom: env(safe-area-inset-bottom, 0px);
+  --safe-left: env(safe-area-inset-left, 0px);
+  --safe-right: env(safe-area-inset-right, 0px);
+
+  accent-color: var(--accent);
+  scrollbar-color: light-dark(#94a3b8, #384050) light-dark(#f1f5f9, #0c0e12);
+}
+
+:root[data-theme="light"] {
+  color-scheme: light;
+}
+
+:root[data-theme="dark"] {
+  color-scheme: dark;
+}
+
+@media (pointer: coarse) {
+  :root {
+    --target-size: 44px;
+  }
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  margin: 0;
+  padding: 0;
+  min-height: 100dvh;
+  background-color: var(--bg-app);
+  color: var(--fg-primary);
+  font-family: 'Inter', system-ui, -apple-system, 'Noto Sans Devanagari', sans-serif;
+  overflow-wrap: break-word;
+  -webkit-tap-highlight-color: transparent;
+}
+
+h1, h2, h3 {
+  text-wrap: balance;
+}
+
+p, li {
+  text-wrap: pretty;
+}
+
+/* Native <dialog> accessibility and scroll containment */
+dialog:modal {
+  margin: auto;
+  overscroll-behavior: contain;
+  background-color: var(--bg-panel);
+  color: var(--fg-primary);
+  border: 1px solid var(--border-color);
+  border-radius: 16px;
+  padding: 0;
+  max-width: min(94vw, 680px);
+  max-height: 88dvh;
+  box-shadow: 0 24px 48px -12px rgba(0, 0, 0, 0.35);
+}
+
+dialog::backdrop {
+  background: rgba(15, 23, 42, 0.65);
+  backdrop-filter: blur(4px);
+  overflow: hidden;
+  overscroll-behavior: contain;
+}
+
+/* Touch-friendly minimum target sizing */
+:where(button, select, [role="button"]) {
+  min-block-size: var(--target-size);
+}
+
+.studio-touch-canvas {
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.safe-pb {
+  padding-bottom: max(0.5rem, var(--safe-bottom));
+}
+
+.safe-pt {
+  padding-top: max(0.5rem, var(--safe-top));
+}
+
+/* Studio board backgrounds */
+.board-whiteboard {
+  background-color: #ffffff;
+  background-image: radial-gradient(circle at 20% 20%, rgba(148, 163, 184, 0.06), transparent 60%);
+}
+
+.board-blackboard {
+  background-color: #16241d;
+  background-image: radial-gradient(circle at 50% 40%, rgba(255, 255, 255, 0.04), transparent 70%);
+}
+
+.board-notebook {
+  background-color: #fffdf7;
+  background-image:
+    linear-gradient(90deg, transparent 54px, #fca5a5 54px, #fca5a5 56px, transparent 56px),
+    repeating-linear-gradient(0deg, transparent, transparent 27px, #dbeafe 28px);
+}
+
+.board-grid {
+  background-color: #fcfcfd;
+  background-image:
+    linear-gradient(to right, rgba(148, 163, 184, 0.2) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(148, 163, 184, 0.2) 1px, transparent 1px);
+  background-size: 28px 28px;
+}
+
+.board-kraft {
+  background-color: #f3e8d2;
+  background-image: radial-gradient(rgba(120, 80, 40, 0.06) 1px, transparent 0);
+  background-size: 16px 16px;
+}

@@ -1,0 +1,312 @@
+import { describe, expect, it } from 'vitest';
+import { segmentGraphemes, containsDevanagari } from '../services/fonts';
+import {
+  anchorsToBezierPath,
+  convertPathWithRoughJs,
+  extractEditableNodes,
+  flattenSvgPath,
+  getPointAtDistance,
+  nodesToSvgPath,
+  smoothSvgPath,
+} from '../engine/svgPathEngine';
+import { generateProceduralByConcept } from '../engine/proceduralGenerator';
+import { discoverAssets } from '../services/assetIntelligence';
+import {
+  analyzeScript,
+  generateStoryboardFromScript,
+  generateStoryboardFromVoiceover,
+  splitScriptIntoBeats,
+} from '../services/scriptAutomation';
+import {
+  detectSilenceRegionsFromWav,
+  synthesizeBackgroundMusicLoop,
+  synthesizeOfflineNarrationWav,
+  synthesizeSfxClip,
+} from '../services/voiceStudio';
+import { createStarterProject, useStudioStore } from '../store/useStudioStore';
+import { storageEngine } from '../services/storage';
+import {
+  estimateExportFileSizeBytes,
+  resolveCompressionBitrateMbps,
+  resolveExportDimensions,
+} from '../engine/videoExporter';
+import {
+  alignElementsInScene,
+  buildAnimationPresetPatch,
+  distributeElementsInScene,
+  evaluateEasing,
+  smartReframeProject,
+} from '../engine/graphicsOps';
+import { runProjectQualityAudit } from '../services/qualityControl';
+import { classifyFileExtension, extractTextFromPdfBuffer } from '../services/importManager';
+
+describe('KalamDraw Studio — Regression & Upgraded Features Suite', () => {
+  it('Preserves Hindi Devanagari matras & conjuncts during grapheme segmentation', () => {
+    const hindi = 'शिक्षा किताबें प्रयागराज';
+    expect(containsDevanagari(hindi)).toBe(true);
+    const clusters = segmentGraphemes(hindi);
+    expect(clusters).toContain('शि');
+    expect(clusters).toContain('क्षा');
+    expect(clusters).toContain('बें');
+    expect(clusters.join('')).toBe(hindi);
+  });
+
+  it('Splits Hindi script into multiple storyboard scenes with synced subtitles & audio', async () => {
+    const hindiScript =
+      'शिक्षा हमारे जीवन का आधार है।\nएक अच्छा विचार दुनिया बदल सकता है।\nसफलता के लिए समय प्रबंधन ज़रूरी है।';
+    const beats = splitScriptIntoBeats(hindiScript);
+    expect(beats.length).toBe(3);
+
+    const project = createStarterProject('Hindi Test', 'hi', '16:9');
+    const storyboard = await generateStoryboardFromScript(project, hindiScript, {
+      generateVoiceover: true,
+      allowOnlineAssets: false,
+    });
+
+    expect(storyboard.scenes.length).toBe(3);
+    expect(storyboard.subtitles.length).toBe(3);
+    expect(storyboard.audioClips.length).toBe(3);
+  });
+
+  it('Searches open-license assets and procedurally generates missing illustrations', async () => {
+    const found = await discoverAssets('kitab book', { allowOnline: false });
+    expect(found.items.length).toBeGreaterThan(0);
+
+    const proc = generateProceduralByConcept('quantum spacecraft lab');
+    expect(proc.source).toBe('procedural');
+    expect(proc.paths.length).toBeGreaterThan(0);
+  });
+
+  it('Flattens SVG paths, applies Rough.js, smooths paths, and builds Bezier curves', () => {
+    const d = 'M10,10 L60,10 L110,60 L60,110 L10,110 Z';
+    const flat = flattenSvgPath(d, 10);
+    expect(flat.totalLength).toBeGreaterThan(200);
+    const mid = getPointAtDistance(flat, flat.totalLength * 0.5);
+    expect(mid).not.toBeNull();
+
+    const roughPaths = convertPathWithRoughJs([{ d, stroke: '#000', strokeWidth: 3 }], 1.2);
+    expect(roughPaths.length).toBeGreaterThan(0);
+
+    const smoothed = smoothSvgPath(d, 2);
+    expect(smoothed).toContain('Q');
+
+    const bezier = anchorsToBezierPath([
+      { x: 0, y: 0 },
+      { x: 100, y: 50 },
+      { x: 200, y: 0 },
+    ]);
+    expect(bezier).toContain('C');
+
+    const nodes = extractEditableNodes(d, 10);
+    expect(nodes.length).toBeGreaterThan(2);
+    expect(nodesToSvgPath(nodes)).toContain('M');
+  });
+
+  it('Synthesizes valid RIFF WAV voiceover, SFX, music, and detects silence gaps', async () => {
+    const voice = await synthesizeOfflineNarrationWav('नमस्ते दोस्तों', {
+      language: 'hi',
+      durationSec: 2.0,
+    });
+    expect(voice.dataUrl.startsWith('data:audio/wav;base64,')).toBe(true);
+    const raw = atob(voice.dataUrl.split(',')[1]);
+    expect(raw.slice(0, 4)).toBe('RIFF');
+    expect(raw.slice(8, 12)).toBe('WAVE');
+
+    const silence = detectSilenceRegionsFromWav(voice.dataUrl);
+    expect(Array.isArray(silence)).toBe(true);
+
+    const sfx = synthesizeSfxClip('pen-scratch');
+    expect(sfx.dataUrl.startsWith('data:audio/wav;base64,')).toBe(true);
+
+    const music = synthesizeBackgroundMusicLoop('calm-acoustic', 4);
+    expect(music.duration).toBeGreaterThanOrEqual(3.9);
+  });
+
+  it('Supports Smart Reframe (4:5 / 9:16), Align/Distribute, Easing Curves, and Animation Presets', () => {
+    const proj = createStarterProject('Reframe Test', 'bilingual', '16:9');
+    const reframed = smartReframeProject(proj, '4:5', 1080, 1350);
+    expect(reframed.canvasWidth).toBe(1080);
+    expect(reframed.canvasHeight).toBe(1350);
+    expect(reframed.scenes[0].elements[0].width).toBeGreaterThan(0);
+
+    const aligned = alignElementsInScene(
+      reframed.scenes[0],
+      [reframed.scenes[0].elements[0].id],
+      'center',
+      1080,
+      1350
+    );
+    const el0 = aligned.elements[0];
+    expect(Math.abs(el0.x + el0.width / 2 - 540)).toBeLessThanOrEqual(2);
+
+    expect(evaluateEasing(0, 'ease-in-out')).toBe(0);
+    expect(evaluateEasing(1, 'bounce')).toBeCloseTo(1, 3);
+
+    const presetPatch = buildAnimationPresetPatch('bounce-pop', el0);
+    expect(presetPatch.keyframes?.length).toBeGreaterThan(1);
+  });
+
+  it('Supports Batch Import classification, PDF text extraction, Compression presets & Quality Control audit', async () => {
+    expect(classifyFileExtension('photo.webp')).toBe('image');
+    expect(classifyFileExtension('audio.flac')).toBe('audio');
+    expect(classifyFileExtension('clip.mkv')).toBe('video');
+    expect(classifyFileExtension('script.pdf')).toBe('document');
+    expect(classifyFileExtension('font.woff2')).toBe('font');
+
+    const minimalPdf = new TextEncoder().encode('%PDF-1.4\nBT (Hello Hindi Whiteboard) Tj ET\n%%EOF');
+    const extracted = await extractTextFromPdfBuffer(minimalPdf.buffer);
+    expect(extracted).toContain('Hello Hindi Whiteboard');
+
+    const mbps = resolveCompressionBitrateMbps(1920, 1080, 'web-social');
+    const estBytes = estimateExportFileSizeBytes(10, mbps, 128);
+    expect(estBytes).toBeGreaterThan(1_000_000);
+
+    const proj = createStarterProject('QC Audit Test', 'en', '16:9');
+    const issues = await runProjectQualityAudit(proj);
+    expect(issues.filter((i) => i.severity === 'error').length).toBe(0);
+  });
+
+  it('Preserves existing projects, saves Version Snapshots, Ripple Deletes, and runs Safe DB Migrations', async () => {
+    const store = useStudioStore.getState();
+    await store.initialize();
+    const proj = await store.createNewProject({
+      title: 'Persistence & Snapshot Test',
+      language: 'bilingual',
+      aspectRatio: '9:16',
+    });
+    expect(proj.canvasWidth).toBe(720);
+    expect(proj.canvasHeight).toBe(1280);
+
+    store.addScene({ title: 'Scene Two', duration: 7 });
+    expect(useStudioStore.getState().currentProject?.scenes.length).toBe(2);
+
+    const snap = await store.saveSnapshot('Before Ripple Delete');
+    expect(snap).not.toBeNull();
+
+    const firstSceneId = useStudioStore.getState().currentProject!.scenes[0].id;
+    store.rippleDeleteScene(firstSceneId);
+    expect(useStudioStore.getState().currentProject?.scenes.length).toBe(1);
+
+    await store.restoreSnapshot(snap!);
+    expect(useStudioStore.getState().currentProject?.scenes.length).toBe(2);
+
+    const reloaded = await storageEngine.getProject(proj.id);
+    expect(reloaded?.title).toBe('Persistence & Snapshot Test');
+
+    const dims4k = resolveExportDimensions(proj, '4k');
+    expect(dims4k.width).toBe(2160);
+    expect(dims4k.height).toBe(3840);
+  });
+
+  it('Supports CapCut/Filmora NLE store actions: duplicate, split element, subtitles, audio duplicate, favorites, saveStatus', async () => {
+    const store = useStudioStore.getState();
+    await store.initialize();
+    await store.createNewProject({
+      title: 'NLE Store Test',
+      language: 'bilingual',
+      aspectRatio: '16:9',
+    });
+
+    const elId = store.addElementToActiveScene({
+      kind: 'text',
+      name: 'Title Block',
+      x: 100,
+      y: 100,
+      width: 400,
+      height: 120,
+      rotation: 0,
+      opacity: 1,
+      startTime: 0,
+      drawDuration: 2,
+      holdDuration: 4,
+      eraseDuration: 0,
+      toolStyle: 'black-marker',
+      handStyle: 'right-marker-hand',
+      drawDirection: 'normal',
+      strokeColor: '#0f172a',
+      fillColor: 'none',
+      strokeWidth: 3,
+      roughness: 0,
+      text: 'Hello Studio',
+      textOutlineColor: '#ffffff',
+      textOutlineWidth: 2,
+      textShadowColor: '#000000',
+      textShadowBlur: 6,
+    });
+
+    expect(useStudioStore.getState().saveStatus).toBe('saving');
+    await store.saveNow();
+    expect(useStudioStore.getState().saveStatus).toBe('saved');
+
+    const copyId = store.duplicateElement(elId);
+    expect(copyId).not.toBeNull();
+    expect(useStudioStore.getState().currentProject!.scenes[0].elements.length).toBeGreaterThanOrEqual(2);
+
+    store.splitElementAtPlayhead(elId, 2.5);
+    const elementsAfterSplit = useStudioStore.getState().currentProject!.scenes[0].elements;
+    expect(elementsAfterSplit.some((e) => e.name.includes('Part 2'))).toBe(true);
+
+    const subId = store.addSubtitle({
+      sceneId: useStudioStore.getState().currentProject!.scenes[0].id,
+      startTime: 0.5,
+      endTime: 2.5,
+      text: 'नमस्ते',
+      language: 'hi',
+    });
+    store.updateSubtitle(subId, { text: 'नमस्ते भारत' });
+    expect(useStudioStore.getState().currentProject?.subtitles[0]?.text).toBe('नमस्ते भारत');
+    store.deleteSubtitle(subId);
+
+    store.addAudioClip({
+      id: 'test-aud-1',
+      track: 'voice',
+      name: 'Voiceover',
+      startTime: 0,
+      duration: 2,
+      trimStart: 0,
+      trimEnd: 2,
+      volume: 1,
+      fadeIn: 0,
+      fadeOut: 0,
+      sourceType: 'tts',
+    });
+    const dupAudId = store.duplicateAudioClip('test-aud-1');
+    expect(dupAudId).not.toBeNull();
+    expect(useStudioStore.getState().currentProject?.audioClips.length).toBe(2);
+
+    await store.toggleFavoriteAsset('builtin-pen');
+    expect(useStudioStore.getState().settings.favoriteAssetIds).toContain('builtin-pen');
+    await store.toggleFavoriteAsset('builtin-pen');
+    expect(useStudioStore.getState().settings.favoriteAssetIds).not.toContain('builtin-pen');
+  });
+
+  it('Analyzes Hindi/English scripts and builds synchronized whiteboard scenes from Voiceover audio', async () => {
+    const report = analyzeScript('शिक्षा जीवन की शक्ति है।\nA rocket climbs into space.');
+    expect(report.language).toBe('bilingual');
+    expect(report.beatCount).toBe(2);
+    expect(report.totalEstimatedSec).toBeGreaterThan(5);
+    expect(report.beats[0].concept).toBe('book');
+    expect(report.beats[1].concept).toBe('rocket');
+
+    const proj = createStarterProject('VO Test', 'hi', '16:9');
+    const wav = await synthesizeOfflineNarrationWav('किताब ज्ञान देती है', {
+      language: 'hi',
+      durationSec: 6.5,
+    });
+    const voBoard = await generateStoryboardFromVoiceover(
+      proj,
+      {
+        name: 'Test Hindi VO',
+        duration: wav.duration,
+        dataUrl: wav.dataUrl,
+        waveform: wav.waveform,
+        language: 'hi',
+      },
+      { transcriptHint: 'किताब ज्ञान देती है।\nरॉकेट सफलता की उड़ान भरता है।' }
+    );
+    expect(voBoard.scenes.length).toBe(2);
+    expect(voBoard.subtitles.length).toBe(2);
+    expect(voBoard.audioClips.length).toBe(1);
+    expect(voBoard.audioClips[0].track).toBe('voice');
+  });
+});

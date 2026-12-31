@@ -1,0 +1,13 @@
+node_modules/
+dist/
+test-artifacts/
+.upgrade_backups/
+*.log
+.DS_Store
+android/.gradle/
+android/.kotlin/
+android/build/
+android/app/build/
+android/capacitor-cordova-android-plugins/src/
+android/app/src/main/assets/public/
+android/local.properties
