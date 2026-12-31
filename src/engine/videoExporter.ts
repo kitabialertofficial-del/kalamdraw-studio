@@ -118,10 +118,19 @@ function findActiveSubtitleCue(project: WhiteboardProject, globalTime: number) {
   const cue = project.subtitles.find((s) => globalTime >= s.startTime && globalTime <= s.endTime);
   return cue
     ? {
+        id: cue.id,
         text: cue.text,
         startTime: cue.startTime,
         endTime: cue.endTime,
         currentTime: globalTime,
+        x: cue.x,
+        y: cue.y,
+        fontSize: cue.fontSize,
+        fontFamily: cue.fontFamily,
+        color: cue.color,
+        bgColor: cue.bgColor,
+        highlightColor: cue.highlightColor,
+        boxStyle: cue.boxStyle,
       }
     : undefined;
 }

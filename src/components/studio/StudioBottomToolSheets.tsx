@@ -125,6 +125,8 @@ interface StudioBottomToolSheetsProps {
   onChangeDrawWidth: (w: number) => void;
   handStyle: HandStyleId;
   onChangeHandStyle: (h: HandStyleId) => void;
+  hidden?: boolean;
+  onSelectSubtitle?: (id: string) => void;
 }
 
 export const StudioBottomToolSheets: React.FC<StudioBottomToolSheetsProps> = ({
@@ -140,6 +142,8 @@ export const StudioBottomToolSheets: React.FC<StudioBottomToolSheetsProps> = ({
   onChangeDrawWidth,
   handStyle,
   onChangeHandStyle,
+  hidden = false,
+  onSelectSubtitle,
 }) => {
   const {
     currentProject,
@@ -177,7 +181,7 @@ export const StudioBottomToolSheets: React.FC<StudioBottomToolSheetsProps> = ({
     [allLocalAssets]
   );
 
-  if (!currentProject) return null;
+  if (hidden || !currentProject) return null;
   const activeScene =
     currentProject.scenes.find((s) => s.id === activeSceneId) ?? currentProject.scenes[0];
   const selectedEl = activeScene?.elements.find((e) => e.id === selectedElementId) ?? null;
@@ -522,7 +526,7 @@ export const StudioBottomToolSheets: React.FC<StudioBottomToolSheetsProps> = ({
                   onClick={() => {
                     if (!newText.trim()) return;
                     const isDark = activeScene.backgroundType === 'blackboard';
-                    addElementToActiveScene({
+                    const newId = addElementToActiveScene({
                       kind: 'text',
                       name: newText.slice(0, 20),
                       x: Math.round(currentProject.canvasWidth * 0.14),
@@ -549,6 +553,10 @@ export const StudioBottomToolSheets: React.FC<StudioBottomToolSheetsProps> = ({
                       textAlign: 'left',
                       textRevealMode: newReveal,
                     });
+                    if (newId) {
+                      selectElement(newId);
+                      onChangeTool(null);
+                    }
                     showToast('Added text layer at playhead');
                   }}
                   className="inline-flex items-center gap-1 rounded-xl bg-violet-500 text-white px-3 py-1.5 font-bold cursor-pointer"
@@ -556,6 +564,26 @@ export const StudioBottomToolSheets: React.FC<StudioBottomToolSheetsProps> = ({
                   <Plus className="w-3.5 h-3.5" /> Add Text
                 </button>
               </div>
+              {activeScene.elements.some((e) => e.kind === 'text') && (
+                <div className="flex flex-wrap items-center gap-1.5 pt-1">
+                  <span className="text-[10px] text-slate-400">Tap to edit text:</span>
+                  {activeScene.elements
+                    .filter((e) => e.kind === 'text')
+                    .map((tEl) => (
+                      <button
+                        key={tEl.id}
+                        type="button"
+                        onClick={() => {
+                          selectElement(tEl.id);
+                          onChangeTool(null);
+                        }}
+                        className="rounded-lg bg-violet-500/20 border border-violet-400/40 text-violet-200 hover:bg-violet-500/35 px-2.5 py-1 text-[11px] font-semibold truncate max-w-[200px] cursor-pointer"
+                      >
+                        ✏️ {tEl.text || tEl.name}
+                      </button>
+                    ))}
+                </div>
+              )}
             </div>
           )}
 
@@ -938,7 +966,7 @@ export const StudioBottomToolSheets: React.FC<StudioBottomToolSheetsProps> = ({
           {activeTool === 'background' && (
             <div className="space-y-2">
               <div className="flex flex-wrap gap-1.5">
-                {(['whiteboard', 'notebook', 'blackboard', 'grid-paper', 'plain', 'transparent'] as BoardBackgroundType[]).map((bg) => (
+                {(['whiteboard', 'notebook', 'blackboard', 'grid', 'kraft', 'transparent'] as BoardBackgroundType[]).map((bg) => (
                   <button
                     key={bg}
                     type="button"
@@ -947,10 +975,12 @@ export const StudioBottomToolSheets: React.FC<StudioBottomToolSheetsProps> = ({
                         bg === 'blackboard'
                           ? '#143326'
                           : bg === 'notebook'
-                            ? '#fffbeb'
-                            : bg === 'transparent'
-                              ? 'transparent'
-                              : '#ffffff';
+                            ? '#fffdf7'
+                            : bg === 'kraft'
+                              ? '#f3e8d2'
+                              : bg === 'transparent'
+                                ? 'transparent'
+                                : '#ffffff';
                       updateCurrentProject((p) => ({
                         ...p,
                         scenes: p.scenes.map((s) =>
@@ -959,6 +989,7 @@ export const StudioBottomToolSheets: React.FC<StudioBottomToolSheetsProps> = ({
                             : s
                         ),
                       }));
+                      showToast(`Background set to ${bg}`);
                     }}
                     className={`px-2.5 py-1.5 rounded-xl font-semibold capitalize cursor-pointer ${
                       activeScene.backgroundType === bg
@@ -966,7 +997,7 @@ export const StudioBottomToolSheets: React.FC<StudioBottomToolSheetsProps> = ({
                         : 'bg-white/10 text-slate-200'
                     }`}
                   >
-                    {bg.replace('-', ' ')}
+                    {bg}
                   </button>
                 ))}
               </div>
@@ -1033,14 +1064,18 @@ export const StudioBottomToolSheets: React.FC<StudioBottomToolSheetsProps> = ({
                   type="button"
                   onClick={() => {
                     if (!captionText.trim()) return;
-                    addSubtitle({
+                    const newSubId = addSubtitle({
                       sceneId: activeScene.id,
                       startTime: Number(playhead.toFixed(2)),
                       endTime: Number((playhead + 2.5).toFixed(2)),
                       text: captionText.trim(),
                       language: /[\u0900-\u097F]/.test(captionText) ? 'hi' : 'en',
                     });
-                    showToast('Added caption cue at playhead');
+                    if (newSubId) {
+                      onSelectSubtitle?.(newSubId);
+                      onChangeTool(null);
+                    }
+                    showToast('Added caption cue (drag anywhere on canvas to move)');
                   }}
                   className="rounded-xl bg-cyan-500 text-slate-950 font-bold px-3 py-1.5 cursor-pointer"
                 >
@@ -1076,23 +1111,40 @@ export const StudioBottomToolSheets: React.FC<StudioBottomToolSheetsProps> = ({
                 </button>
               </div>
               <div className="flex flex-wrap gap-1.5">
-                {(currentProject.subtitles ?? []).map((cue) => (
-                  <div
-                    key={cue.id}
-                    className="inline-flex items-center gap-1.5 rounded-lg bg-[#0e1118] border border-white/10 px-2 py-1 text-[11px]"
-                  >
-                    <span className="text-cyan-400 font-mono">{cue.startTime.toFixed(1)}s</span>
-                    <span className="truncate max-w-[140px]">{cue.text}</span>
-                    <button
-                      type="button"
-                      onClick={() => deleteSubtitle(cue.id)}
-                      aria-label="Delete subtitle cue"
-                      className="text-rose-400 hover:text-rose-300 cursor-pointer"
+                {(currentProject.subtitles ?? []).length === 0 ? (
+                  <p className="text-[11px] text-slate-400">
+                    Tap any caption on the video screen, timeline, or add one above to customize font, position, and colors.
+                  </p>
+                ) : (
+                  (currentProject.subtitles ?? []).map((cue) => (
+                    <div
+                      key={cue.id}
+                      className="inline-flex items-center gap-1.5 rounded-lg bg-[#0e1118] border border-cyan-500/30 hover:border-cyan-400 px-2 py-1 text-[11px]"
                     >
-                      <Trash2 className="w-3 h-3" />
-                    </button>
-                  </div>
-                ))}
+                      <button
+                        type="button"
+                        onClick={() => {
+                          onSelectSubtitle?.(cue.id);
+                          onChangeTool(null);
+                        }}
+                        className="inline-flex items-center gap-1.5 text-left cursor-pointer"
+                        title="Edit Caption"
+                      >
+                        <span className="text-cyan-400 font-mono">{cue.startTime.toFixed(1)}s</span>
+                        <span className="truncate max-w-[140px] font-medium">{cue.text}</span>
+                        <span className="text-[10px] text-cyan-300 font-semibold">Edit</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => deleteSubtitle(cue.id)}
+                        aria-label="Delete subtitle cue"
+                        className="text-rose-400 hover:text-rose-300 cursor-pointer ml-0.5"
+                      >
+                        <Trash2 className="w-3 h-3" />
+                      </button>
+                    </div>
+                  ))
+                )}
               </div>
             </div>
           )}

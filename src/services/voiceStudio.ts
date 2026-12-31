@@ -1,4 +1,5 @@
 import type { AudioClip } from '../types/studio';
+import { isNativeTtsAvailable, NativeTts } from '../native/nativeTts';
 
 export interface TtsSynthesisOptions {
   language: 'hi' | 'en';
@@ -7,6 +8,28 @@ export interface TtsSynthesisOptions {
   voiceGender?: 'female' | 'male';
   durationSec?: number;
   piperEndpoint?: string;
+}
+
+/**
+ * Extracts normalized waveform peaks directly from a RIFF WAV base64 dataUrl.
+ */
+export function computeWaveformFromWavDataUrl(dataUrl: string, buckets = 48): number[] {
+  if (!dataUrl.startsWith('data:audio/wav;base64,')) return new Array(buckets).fill(0.35);
+  try {
+    const bin = atob(dataUrl.split(',')[1]);
+    const totalSamples = Math.floor(Math.max(0, bin.length - 44) / 2);
+    if (totalSamples < 8) return new Array(buckets).fill(0.2);
+    const floats = new Float32Array(totalSamples);
+    for (let i = 0; i < totalSamples; i++) {
+      const idx = 44 + i * 2;
+      let val = bin.charCodeAt(idx) | (bin.charCodeAt(idx + 1) << 8);
+      if (val >= 0x8000) val -= 0x10000;
+      floats[i] = val / 32768;
+    }
+    return computeWaveformPeaks(floats, buckets);
+  } catch {
+    return new Array(buckets).fill(0.35);
+  }
 }
 
 /**
@@ -108,7 +131,7 @@ export async function tryLocalPiperTts(
     return {
       dataUrl,
       duration: estDuration,
-      waveform: new Array(48).fill(0.45),
+      waveform: computeWaveformFromWavDataUrl(dataUrl, 48),
     };
   } catch {
     return null;
@@ -116,9 +139,9 @@ export async function tryLocalPiperTts(
 }
 
 /**
- * Synthesizes an offline formant-modulated narration WAV clip that mirrors
- * syllable cadence of the Hindi/English text so timeline sync, waveform display,
- * and MP4 AAC muxing always work 100% offline even without external Piper/eSpeak binaries.
+ * Synthesizes real offline Hindi/English speech WAV on Android via NativeTts (TextToSpeech.synthesizeToFile)
+ * or local Piper TTS; in Web browsers without native synthesis-to-file, pairs gentle cadence WAV with
+ * real-time Web Speech API playback (`web-speech`) so preview always speaks clearly.
  */
 export async function synthesizeOfflineNarrationWav(
   text: string,
@@ -127,8 +150,30 @@ export async function synthesizeOfflineNarrationWav(
   dataUrl: string;
   duration: number;
   waveform: number[];
-  engine: 'piper-local' | 'offline-phoneme';
+  engine: 'android-tts' | 'piper-local' | 'web-speech' | 'offline-phoneme';
 }> {
+  if (isNativeTtsAvailable()) {
+    try {
+      const nativeRes = await NativeTts.synthesizeToWav({
+        text,
+        language: options.language,
+        rate: options.rate ?? 1.0,
+        pitch: options.pitch ?? 1.0,
+        voiceGender: options.voiceGender ?? 'female',
+      });
+      if (nativeRes?.dataUrl) {
+        return {
+          dataUrl: nativeRes.dataUrl,
+          duration: Math.max(0.8, nativeRes.duration),
+          waveform: computeWaveformFromWavDataUrl(nativeRes.dataUrl, 48),
+          engine: 'android-tts',
+        };
+      }
+    } catch {
+      // Fall through cleanly to Piper / Web Speech fallback
+    }
+  }
+
   const piperRes = await tryLocalPiperTts(text, options.piperEndpoint);
   if (piperRes) {
     return { ...piperRes, engine: 'piper-local' };
@@ -145,6 +190,8 @@ export async function synthesizeOfflineNarrationWav(
   const totalSamples = Math.floor(duration * sampleRate);
   const samples = new Float32Array(totalSamples);
 
+  const hasWebSpeech = typeof window !== 'undefined' && 'speechSynthesis' in window;
+  const amp = hasWebSpeech ? 0.04 : 0.16;
   const baseFreq = options.voiceGender === 'female' ? 195 : 132;
   const pitchFactor = options.pitch ?? 1.0;
   const wordStep = totalSamples / wordCount;
@@ -165,12 +212,15 @@ export async function synthesizeOfflineNarrationWav(
         0.55 * Math.sin(2 * Math.PI * f0 * vib * t) +
         0.28 * Math.sin(2 * Math.PI * f0 * 2 * t) +
         0.17 * Math.sin(2 * Math.PI * f1 * t);
-      samples[startIdx + i] = harmonic * env * 0.24;
+      samples[startIdx + i] = harmonic * env * amp;
     }
   }
 
   const encoded = encodePcmToWavDataUrl(samples, sampleRate);
-  return { ...encoded, engine: 'offline-phoneme' };
+  return {
+    ...encoded,
+    engine: hasWebSpeech ? 'web-speech' : 'offline-phoneme',
+  };
 }
 
 export function synthesizeSfxClip(
@@ -271,7 +321,7 @@ export function synthesizeBackgroundMusicLoop(
 }
 
 /**
- * Live Web Speech API preview helper (uses Android system TTS / Chrome TTS when available).
+ * Live Speech preview helper (uses native Android TextToSpeech on APK or Web Speech API in browser).
  */
 export function speakPreviewWithWebSpeech(
   text: string,
@@ -279,6 +329,10 @@ export function speakPreviewWithWebSpeech(
   rate = 1,
   pitch = 1
 ): boolean {
+  if (isNativeTtsAvailable()) {
+    void NativeTts.speakNow({ text, language: lang, rate, pitch }).catch(() => {});
+    return true;
+  }
   if (typeof window === 'undefined' || !('speechSynthesis' in window)) return false;
   try {
     window.speechSynthesis.cancel();
@@ -287,13 +341,66 @@ export function speakPreviewWithWebSpeech(
     utter.rate = rate;
     utter.pitch = pitch;
     const voices = window.speechSynthesis.getVoices();
-    const match = voices.find((v) => v.lang.toLowerCase().startsWith(lang));
+    const match =
+      voices.find((v) => v.lang.toLowerCase().startsWith(`${lang}-in`)) ||
+      voices.find((v) => v.lang.toLowerCase().startsWith(lang));
     if (match) utter.voice = match;
     window.speechSynthesis.speak(utter);
     return true;
   } catch {
     return false;
   }
+}
+
+export function stopAllSpeech(): void {
+  if (isNativeTtsAvailable()) {
+    void NativeTts.stopSpeaking().catch(() => {});
+  }
+  if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+    try {
+      window.speechSynthesis.cancel();
+    } catch {
+      // ignore
+    }
+  }
+}
+
+/**
+ * During browser preview playback, speaks fallback TTS clips cleanly via SpeechSynthesis/NativeTts
+ * synchronized to the playhead, returning a cleanup function to cancel scheduled timers on pause.
+ */
+export function scheduleSpeechForAudioClips(
+  clips: AudioClip[],
+  fromPlayhead: number
+): () => void {
+  const timers: number[] = [];
+  const speechClips = clips.filter(
+    (c) =>
+      !c.muted &&
+      c.ttsMeta?.text &&
+      (c.ttsMeta.engine === 'web-speech' || c.ttsMeta.engine === 'offline-phoneme')
+  );
+
+  for (const clip of speechClips) {
+    const len = (clip.trimEnd - clip.trimStart) || clip.duration;
+    const end = clip.startTime + len;
+    if (end <= fromPlayhead) continue;
+    const delayMs = Math.max(0, Math.round((clip.startTime - fromPlayhead) * 1000));
+    const timerId = window.setTimeout(() => {
+      speakPreviewWithWebSpeech(
+        clip.ttsMeta!.text,
+        clip.ttsMeta!.language,
+        clip.ttsMeta!.rate,
+        clip.ttsMeta!.pitch
+      );
+    }, delayMs);
+    timers.push(timerId);
+  }
+
+  return () => {
+    for (const id of timers) window.clearTimeout(id);
+    stopAllSpeech();
+  };
 }
 
 export async function decodeAudioClipToBuffer(

@@ -24,7 +24,7 @@ import { getProjectTotalDuration } from '../../engine/sceneRenderer';
 import type { AssetItem, AudioClip, CanvasElement, SubtitleCue, WhiteboardScene } from '../../types/studio';
 
 export interface SelectedAudioOrSub {
-  type: 'audio' | 'subtitle';
+  type: 'audio' | 'subtitle' | 'scene';
   id: string;
 }
 
@@ -589,8 +589,9 @@ export const StudioMultiTrackTimeline: React.FC<StudioMultiTrackTimelineProps> =
                     style={{ left: `${start * pxPerSec}px`, width: `${widthPx}px` }}
                     onClick={() => {
                       setActiveScene(scene.id);
+                      selectElement(null);
                       setPlayhead(start + 0.05);
-                      onSelectTrackItem(null);
+                      onSelectTrackItem({ type: 'scene', id: scene.id });
                     }}
                     className={`absolute top-1 bottom-1 rounded-lg px-2 flex items-center justify-between gap-1 text-[11px] font-semibold cursor-pointer overflow-hidden border transition-all ${
                       isSelected

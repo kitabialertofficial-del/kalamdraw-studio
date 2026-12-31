@@ -32,6 +32,7 @@ interface StudioPreviewStageProps {
   isFullscreen: boolean;
   selectedElementId: string | null;
   selectedElementIds: string[];
+  selectedSubtitleId?: string | null;
   mode: 'select' | 'draw' | 'bezier';
   liveStroke: Array<{ x: number; y: number }>;
   bezierAnchors: Array<{ x: number; y: number }>;
@@ -57,6 +58,7 @@ export const StudioPreviewStage: React.FC<StudioPreviewStageProps> = ({
   isFullscreen,
   selectedElementId,
   selectedElementIds,
+  selectedSubtitleId,
   mode,
   liveStroke,
   bezierAnchors,
@@ -90,13 +92,24 @@ export const StudioPreviewStage: React.FC<StudioPreviewStageProps> = ({
     );
     return cue
       ? {
+          id: cue.id,
           text: cue.text,
           startTime: cue.startTime,
           endTime: cue.endTime,
           currentTime: playhead,
+          x: cue.x,
+          y: cue.y,
+          fontSize: cue.fontSize,
+          fontFamily: cue.fontFamily,
+          color: cue.color,
+          bgColor: cue.bgColor,
+          highlightColor: cue.highlightColor,
+          boxStyle: cue.boxStyle,
         }
       : undefined;
   }, [project.subtitles, playhead]);
+
+  const isPortrait = project.canvasHeight > project.canvasWidth;
 
   return (
     <section
@@ -170,15 +183,29 @@ export const StudioPreviewStage: React.FC<StudioPreviewStageProps> = ({
         </div>
       </div>
 
-      {/* Main Canvas Viewport */}
+      {/* Main Canvas Viewport (perfectly centered for both 16:9 and 9:16) */}
       <div
         className={`relative flex-1 flex items-center justify-center overflow-auto p-2 sm:p-3 ${
-          isFullscreen ? 'min-h-0' : 'h-[210px] sm:h-[260px] lg:h-[320px]'
+          isFullscreen
+            ? 'min-h-0'
+            : isPortrait
+              ? 'h-[300px] sm:h-[340px] lg:h-[380px]'
+              : 'h-[210px] sm:h-[260px] lg:h-[320px]'
         }`}
       >
         <div
-          style={{ transform: `scale(${zoom})`, transformOrigin: 'center center' }}
-          className="relative transition-transform duration-75 shadow-2xl shadow-black/80 rounded-lg overflow-hidden ring-1 ring-white/10"
+          style={{
+            transform: `scale(${zoom})`,
+            transformOrigin: 'center center',
+            aspectRatio: `${project.canvasWidth} / ${project.canvasHeight}`,
+          }}
+          className={`relative mx-auto flex items-center justify-center transition-transform duration-75 shadow-2xl shadow-black/80 rounded-lg overflow-hidden ring-1 ring-white/10 ${
+            isFullscreen
+              ? 'max-h-[75dvh] max-w-[94vw] h-full'
+              : isPortrait
+                ? 'h-full max-h-[282px] sm:max-h-[320px] lg:max-h-[358px] max-w-full'
+                : 'w-full max-w-[540px] max-h-[188px] sm:max-h-[236px] lg:max-h-[296px]'
+          }`}
         >
           <StudioCanvasPreview
             project={project}
@@ -186,13 +213,12 @@ export const StudioPreviewStage: React.FC<StudioPreviewStageProps> = ({
             sceneTime={resolved.sceneLocalTime}
             selectedElementId={mode === 'select' ? selectedElementId : null}
             selectedElementIds={mode === 'select' ? selectedElementIds : []}
+            selectedSubtitleId={mode === 'select' ? selectedSubtitleId : null}
             showSelectionBox={!isPlaying && mode === 'select'}
             editorMode={!isPlaying && !isFullscreen}
             subtitleCue={activeSubCue}
             previewScale={previewScale}
-            className={`${
-              isFullscreen ? 'max-h-[75dvh] max-w-[94vw]' : 'max-h-[188px] sm:max-h-[236px] lg:max-h-[296px] max-w-full'
-            } ${mode !== 'select' ? 'cursor-crosshair' : 'cursor-grab'}`}
+            className={`w-full h-full ${mode !== 'select' ? 'cursor-crosshair' : 'cursor-grab'}`}
             onPointerDown={onPointerDown}
             onPointerMove={onPointerMove}
             onPointerUp={onPointerUp}

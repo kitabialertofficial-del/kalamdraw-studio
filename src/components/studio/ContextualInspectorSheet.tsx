@@ -11,6 +11,7 @@ import {
   FlipHorizontal2,
   FlipVertical2,
   Link2,
+  Play,
   Scissors,
   Sparkles,
   Trash2,
@@ -19,23 +20,32 @@ import {
   X,
 } from 'lucide-react';
 import { useStudioStore } from '../../store/useStudioStore';
-import { BUNDLED_FONTS } from '../../services/fonts';
+import { BUNDLED_FONTS, containsDevanagari } from '../../services/fonts';
 import { smoothSvgPath } from '../../engine/svgPathEngine';
 import { buildAnimationPresetPatch, type AnimationPresetId } from '../../engine/graphicsOps';
-import { detectSilenceRegionsFromWav } from '../../services/voiceStudio';
+import {
+  detectSilenceRegionsFromWav,
+  speakPreviewWithWebSpeech,
+  synthesizeOfflineNarrationWav,
+} from '../../services/voiceStudio';
 import type { SelectedAudioOrSub } from './StudioMultiTrackTimeline';
 import type {
   BlendModeType,
+  BoardBackgroundType,
   ClipMaskShape,
   DrawingToolStyle,
   HandStyleId,
+  SubtitleBoxStyle,
   TextRevealMode,
+  TransitionType,
+  VisualEffectType,
 } from '../../types/studio';
 
 interface ContextualInspectorSheetProps {
   selectedTrackItem: SelectedAudioOrSub | null;
   onClearSelection: () => void;
   onSwitchDrawTool?: (tool: DrawingToolStyle) => void;
+  hidden?: boolean;
 }
 
 const DRAWING_TOOLS: Array<{ id: DrawingToolStyle; label: string }> = [
@@ -53,12 +63,17 @@ export const ContextualInspectorSheet: React.FC<ContextualInspectorSheetProps> =
   selectedTrackItem,
   onClearSelection,
   onSwitchDrawTool,
+  hidden = false,
 }) => {
   const {
     currentProject,
     activeSceneId,
     selectedElementId,
     playhead,
+    settings,
+    updateCurrentProject,
+    addScene,
+    rippleDeleteScene,
     updateElement,
     deleteElement,
     duplicateElement,
@@ -73,8 +88,9 @@ export const ContextualInspectorSheet: React.FC<ContextualInspectorSheetProps> =
   } = useStudioStore();
 
   const [subTab, setSubTab] = useState<'style' | 'crop' | 'animate'>('style');
+  const [ttsBusy, setTtsBusy] = useState(false);
 
-  if (!currentProject) return null;
+  if (hidden || !currentProject) return null;
   const activeScene =
     currentProject.scenes.find((s) => s.id === activeSceneId) ?? currentProject.scenes[0];
   const selectedEl = activeScene?.elements.find((e) => e.id === selectedElementId) ?? null;
@@ -89,7 +105,12 @@ export const ContextualInspectorSheet: React.FC<ContextualInspectorSheetProps> =
       ? (currentProject.subtitles ?? []).find((s) => s.id === selectedTrackItem.id) ?? null
       : null;
 
-  if (!selectedEl && !selectedAudio && !selectedSub) return null;
+  const selectedScene =
+    selectedTrackItem?.type === 'scene'
+      ? currentProject.scenes.find((s) => s.id === selectedTrackItem.id) ?? null
+      : null;
+
+  if (!selectedEl && !selectedAudio && !selectedSub && !selectedScene) return null;
 
   // Compute active scene global offset for audio synchronization
   let sceneGlobalStart = 0;
@@ -101,24 +122,26 @@ export const ContextualInspectorSheet: React.FC<ContextualInspectorSheetProps> =
   return (
     <aside
       aria-label="Contextual Editing Inspector"
-      className="border-t border-white/10 bg-[#151923] text-slate-100 max-h-[240px] lg:max-h-full lg:w-[320px] lg:border-t-0 lg:border-l overflow-y-auto shrink-0 z-20"
+      className="border-t border-white/10 bg-[#151923] text-slate-100 max-h-[260px] lg:max-h-full lg:w-[325px] lg:border-t-0 lg:border-l overflow-y-auto shrink-0 z-20"
     >
       {/* Header */}
       <div className="flex items-center justify-between gap-2 px-3 py-2 border-b border-white/10 bg-[#191e2a] sticky top-0 z-10">
         <div className="min-w-0">
           <span className="text-[10px] uppercase tracking-wider text-sky-400 font-bold block">
             {selectedAudio
-              ? 'Audio Controls'
+              ? 'Voice & Audio Inspector'
               : selectedSub
-                ? 'Caption Controls'
-                : selectedEl?.kind === 'text'
-                  ? 'Text Inspector'
-                  : selectedEl?.kind === 'freehand'
-                    ? 'Drawing Inspector'
-                    : 'Media & Vector Inspector'}
+                ? 'Free-Hand Caption Studio'
+                : selectedScene
+                  ? 'Scene & Video Clip Inspector'
+                  : selectedEl?.kind === 'text'
+                    ? 'Text Inspector'
+                    : selectedEl?.kind === 'freehand'
+                      ? 'Drawing Inspector'
+                      : 'Element & Vector Inspector'}
           </span>
           <span className="text-xs font-semibold truncate block">
-            {selectedAudio?.name ?? selectedSub?.text ?? selectedEl?.name}
+            {selectedAudio?.name ?? selectedSub?.text ?? selectedScene?.title ?? selectedEl?.name}
           </span>
         </div>
 
@@ -271,19 +294,385 @@ export const ContextualInspectorSheet: React.FC<ContextualInspectorSheetProps> =
               <Trash2 className="w-3 h-3" /> Delete
             </button>
           </div>
+
+          {/* Live Text-to-Speech Regeneration for Voice Clips */}
+          {selectedAudio.track === 'voice' && (
+            <div className="pt-2 border-t border-white/10 space-y-2">
+              <span className="text-[10px] uppercase tracking-wider text-indigo-300 font-bold block">
+                Text-to-Speech Script (Hindi &amp; English)
+              </span>
+              <textarea
+                rows={2}
+                value={selectedAudio.ttsMeta?.text ?? selectedAudio.name}
+                onChange={(e) => {
+                  const txt = e.target.value;
+                  const lang = containsDevanagari(txt) ? 'hi' : 'en';
+                  updateAudioClip(selectedAudio.id, {
+                    name: txt.slice(0, 24) || selectedAudio.name,
+                    ttsMeta: {
+                      text: txt,
+                      language: lang,
+                      voiceName: selectedAudio.ttsMeta?.voiceName ?? `${lang}-female`,
+                      rate: selectedAudio.ttsMeta?.rate ?? 1.0,
+                      pitch: selectedAudio.ttsMeta?.pitch ?? 1.0,
+                      engine: selectedAudio.ttsMeta?.engine ?? 'web-speech',
+                    },
+                  });
+                }}
+                aria-label="Voiceover TTS Text"
+                className="w-full rounded-lg border border-white/15 bg-[#0e1118] px-2.5 py-1.5 text-xs"
+              />
+              <div className="flex flex-wrap gap-1.5">
+                <button
+                  type="button"
+                  disabled={ttsBusy}
+                  onClick={async () => {
+                    const txt = (selectedAudio.ttsMeta?.text || selectedAudio.name).trim();
+                    if (!txt) return;
+                    setTtsBusy(true);
+                    try {
+                      const lang = containsDevanagari(txt) ? 'hi' : 'en';
+                      const res = await synthesizeOfflineNarrationWav(txt, {
+                        language: lang,
+                        rate: selectedAudio.ttsMeta?.rate ?? 1,
+                        pitch: selectedAudio.ttsMeta?.pitch ?? 1,
+                        piperEndpoint: settings.localPiperEndpoint,
+                      });
+                      updateAudioClip(selectedAudio.id, {
+                        duration: res.duration,
+                        trimStart: 0,
+                        trimEnd: res.duration,
+                        dataUrl: res.dataUrl,
+                        waveform: res.waveform,
+                        ttsMeta: {
+                          text: txt,
+                          language: lang,
+                          voiceName: `${lang}-female`,
+                          rate: selectedAudio.ttsMeta?.rate ?? 1,
+                          pitch: selectedAudio.ttsMeta?.pitch ?? 1,
+                          engine: res.engine,
+                        },
+                      });
+                      showToast(
+                        res.engine === 'android-tts'
+                          ? `Generated real Android TTS voice (${res.duration}s)`
+                          : `Updated voiceover (${res.duration}s)`
+                      );
+                    } finally {
+                      setTtsBusy(false);
+                    }
+                  }}
+                  className="inline-flex items-center gap-1 rounded-lg bg-indigo-500 text-white px-2.5 py-1.5 font-bold cursor-pointer disabled:opacity-50"
+                >
+                  <Sparkles className="w-3 h-3" />
+                  <span>{ttsBusy ? 'Synthesizing...' : 'Generate TTS Voice'}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const txt = (selectedAudio.ttsMeta?.text || selectedAudio.name).trim();
+                    if (!txt) return;
+                    const lang = containsDevanagari(txt) ? 'hi' : 'en';
+                    speakPreviewWithWebSpeech(txt, lang, selectedAudio.ttsMeta?.rate ?? 1, selectedAudio.ttsMeta?.pitch ?? 1);
+                  }}
+                  className="inline-flex items-center gap-1 rounded-lg bg-white/10 hover:bg-white/15 px-2.5 py-1.5 font-semibold cursor-pointer"
+                >
+                  <Play className="w-3 h-3" /> Listen
+                </button>
+              </div>
+            </div>
+          )}
         </div>
       )}
 
-      {/* SUBTITLE / CAPTION INSPECTOR */}
+      {/* SCENE / VIDEO CLIP INSPECTOR */}
+      {selectedScene && (
+        <div className="p-3 space-y-2.5 text-xs">
+          <label className="block">
+            <span className="text-[10px] text-slate-400">Scene Title</span>
+            <input
+              type="text"
+              value={selectedScene.title}
+              onChange={(e) => {
+                const title = e.target.value;
+                updateCurrentProject((p) => ({
+                  ...p,
+                  scenes: p.scenes.map((s) => (s.id === selectedScene.id ? { ...s, title } : s)),
+                }));
+              }}
+              aria-label="Scene Title"
+              className="w-full rounded-lg border border-white/15 bg-[#0e1118] px-2.5 py-1.5 text-xs"
+            />
+          </label>
+
+          <label className="block">
+            <span className="text-[10px] text-slate-400">Narration Script</span>
+            <textarea
+              rows={2}
+              value={selectedScene.narrationText}
+              onChange={(e) => {
+                const narrationText = e.target.value;
+                updateCurrentProject((p) => ({
+                  ...p,
+                  scenes: p.scenes.map((s) => (s.id === selectedScene.id ? { ...s, narrationText } : s)),
+                }));
+              }}
+              aria-label="Scene Narration Script"
+              className="w-full rounded-lg border border-white/15 bg-[#0e1118] px-2.5 py-1.5 text-xs"
+            />
+          </label>
+
+          <div className="grid grid-cols-2 gap-2">
+            <label>
+              <span className="text-[10px] text-slate-400">Duration ({selectedScene.duration.toFixed(1)}s)</span>
+              <input
+                type="range"
+                min="1"
+                max="30"
+                step="0.5"
+                value={selectedScene.duration}
+                onChange={(e) => {
+                  const duration = Number(e.target.value);
+                  updateCurrentProject((p) => ({
+                    ...p,
+                    scenes: p.scenes.map((s) => (s.id === selectedScene.id ? { ...s, duration } : s)),
+                  }));
+                }}
+                className="w-full accent-sky-400"
+              />
+            </label>
+            <label>
+              <span className="text-[10px] text-slate-400">Board Style</span>
+              <select
+                value={selectedScene.backgroundType}
+                onChange={(e) => {
+                  const bg = e.target.value as BoardBackgroundType;
+                  const col = bg === 'blackboard' ? '#143326' : bg === 'kraft' ? '#f3e8d2' : '#ffffff';
+                  updateCurrentProject((p) => ({
+                    ...p,
+                    scenes: p.scenes.map((s) =>
+                      s.id === selectedScene.id ? { ...s, backgroundType: bg, backgroundColor: col } : s
+                    ),
+                  }));
+                }}
+                className="w-full rounded border border-white/15 bg-[#0e1118] px-1.5 py-1"
+              >
+                <option value="whiteboard">Whiteboard</option>
+                <option value="notebook">Notebook</option>
+                <option value="blackboard">Blackboard</option>
+                <option value="grid">Grid</option>
+                <option value="kraft">Kraft Paper</option>
+              </select>
+            </label>
+          </div>
+
+          <div className="grid grid-cols-2 gap-2">
+            <label>
+              <span className="text-[10px] text-slate-400">Transition In</span>
+              <select
+                value={selectedScene.transitionIn}
+                onChange={(e) => {
+                  const tr = e.target.value as TransitionType;
+                  updateCurrentProject((p) => ({
+                    ...p,
+                    scenes: p.scenes.map((s) => (s.id === selectedScene.id ? { ...s, transitionIn: tr } : s)),
+                  }));
+                }}
+                className="w-full rounded border border-white/15 bg-[#0e1118] px-1.5 py-1"
+              >
+                <option value="none">Cut</option>
+                <option value="wipe-left">Wipe Left</option>
+                <option value="fade">Fade</option>
+                <option value="erase-sweep">Board Erase</option>
+                <option value="slide-up">Slide Up</option>
+                <option value="zoom-in">Zoom In</option>
+                <option value="dissolve">Dissolve</option>
+              </select>
+            </label>
+
+            <label>
+              <span className="text-[10px] text-slate-400">Visual Effect</span>
+              <select
+                value={selectedScene.effect ?? 'none'}
+                onChange={(e) => {
+                  const eff = e.target.value as VisualEffectType;
+                  updateCurrentProject((p) => ({
+                    ...p,
+                    scenes: p.scenes.map((s) => (s.id === selectedScene.id ? { ...s, effect: eff } : s)),
+                  }));
+                }}
+                className="w-full rounded border border-white/15 bg-[#0e1118] px-1.5 py-1"
+              >
+                <option value="none">None</option>
+                <option value="ink-contrast">Ink Contrast</option>
+                <option value="sepia-vintage">Sepia Paper</option>
+                <option value="soft-glow">Soft Glow</option>
+                <option value="chalk-grain">Chalk Grain</option>
+                <option value="vignette">Vignette</option>
+                <option value="grayscale">Monochrome</option>
+              </select>
+            </label>
+          </div>
+
+          <div className="flex flex-wrap gap-1.5 pt-1 border-t border-white/10">
+            <button
+              type="button"
+              onClick={() => {
+                addScene({
+                  title: `${selectedScene.title} (Copy)`,
+                  narrationText: selectedScene.narrationText,
+                  duration: selectedScene.duration,
+                  backgroundType: selectedScene.backgroundType,
+                  backgroundColor: selectedScene.backgroundColor,
+                  transitionIn: selectedScene.transitionIn,
+                  elements: selectedScene.elements.map((el, i) => ({ ...el, id: `${el.id}-cp-${i}` })),
+                });
+                showToast('Duplicated scene');
+              }}
+              className="inline-flex items-center gap-1 rounded-lg bg-white/10 px-2.5 py-1.5 font-semibold cursor-pointer"
+            >
+              <Copy className="w-3 h-3" /> Duplicate Scene
+            </button>
+            {currentProject.scenes.length > 1 && (
+              <button
+                type="button"
+                onClick={() => {
+                  rippleDeleteScene(selectedScene.id);
+                  onClearSelection();
+                }}
+                className="inline-flex items-center gap-1 rounded-lg bg-rose-500/20 text-rose-300 px-2.5 py-1.5 font-semibold ml-auto cursor-pointer"
+              >
+                <Trash2 className="w-3 h-3" /> Delete Scene
+              </button>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* SUBTITLE / FREE-HAND CAPTION STUDIO */}
       {selectedSub && (
         <div className="p-3 space-y-2.5 text-xs">
+          <div className="text-[10px] text-cyan-300 bg-cyan-500/10 border border-cyan-500/25 rounded-lg px-2 py-1">
+            Tip: Drag this caption directly on the video preview anywhere you want!
+          </div>
+
           <textarea
             rows={2}
             value={selectedSub.text}
             onChange={(e) => updateSubtitle(selectedSub.id, { text: e.target.value })}
             aria-label="Caption Text"
+            placeholder="Edit Hindi or English caption text..."
             className="w-full rounded-lg border border-white/15 bg-[#0e1118] px-2.5 py-1.5 text-sm"
           />
+
+          <div className="grid grid-cols-2 gap-2">
+            <select
+              aria-label="Caption Font"
+              value={selectedSub.fontFamily ?? BUNDLED_FONTS[0].family}
+              onChange={(e) => updateSubtitle(selectedSub.id, { fontFamily: e.target.value })}
+              className="rounded-lg border border-white/15 bg-[#0e1118] px-2 py-1.5"
+            >
+              {BUNDLED_FONTS.map((f) => (
+                <option key={f.id} value={f.family}>{f.name}</option>
+              ))}
+            </select>
+
+            <select
+              aria-label="Caption Style"
+              value={selectedSub.boxStyle ?? 'pill'}
+              onChange={(e) => updateSubtitle(selectedSub.id, { boxStyle: e.target.value as SubtitleBoxStyle })}
+              className="rounded-lg border border-white/15 bg-[#0e1118] px-2 py-1.5"
+            >
+              <option value="pill">Pill Backdrop</option>
+              <option value="card">Box Card</option>
+              <option value="outline">White Outline</option>
+              <option value="minimal">Clean Text</option>
+            </select>
+          </div>
+
+          <div className="grid grid-cols-2 gap-2">
+            <label>
+              <span className="text-[10px] text-slate-400">
+                Font Size ({selectedSub.fontSize ?? Math.round(currentProject.canvasHeight * 0.038)}px)
+              </span>
+              <input
+                type="range"
+                min="18"
+                max="76"
+                value={selectedSub.fontSize ?? Math.round(currentProject.canvasHeight * 0.038)}
+                onChange={(e) => updateSubtitle(selectedSub.id, { fontSize: Number(e.target.value) })}
+                aria-label="Caption Font Size"
+                className="w-full accent-cyan-400"
+              />
+            </label>
+            <div className="flex items-end justify-between gap-1.5 pb-1">
+              <label className="text-center">
+                <span className="text-[9px] text-slate-400 block">Text</span>
+                <input
+                  type="color"
+                  aria-label="Caption Text Color"
+                  value={selectedSub.color ?? '#f8fafc'}
+                  onChange={(e) => updateSubtitle(selectedSub.id, { color: e.target.value })}
+                  className="w-7 h-7 rounded cursor-pointer"
+                />
+              </label>
+              <label className="text-center">
+                <span className="text-[9px] text-slate-400 block">Highlight</span>
+                <input
+                  type="color"
+                  aria-label="Caption Highlight Color"
+                  value={selectedSub.highlightColor ?? '#0ea5e9'}
+                  onChange={(e) => updateSubtitle(selectedSub.id, { highlightColor: e.target.value })}
+                  className="w-7 h-7 rounded cursor-pointer"
+                />
+              </label>
+              <label className="text-center">
+                <span className="text-[9px] text-slate-400 block">Box</span>
+                <input
+                  type="color"
+                  aria-label="Caption Background Color"
+                  value={selectedSub.bgColor?.startsWith('#') ? selectedSub.bgColor : '#0b0f19'}
+                  onChange={(e) => updateSubtitle(selectedSub.id, { bgColor: e.target.value })}
+                  className="w-7 h-7 rounded cursor-pointer"
+                />
+              </label>
+            </div>
+          </div>
+
+          {/* Free X/Y Position Sliders */}
+          <div className="grid grid-cols-2 gap-2">
+            <label>
+              <span className="text-[10px] text-slate-400">
+                X Position ({Math.round((selectedSub.x ?? 0.5) * 100)}%)
+              </span>
+              <input
+                type="range"
+                min="0.1"
+                max="0.9"
+                step="0.02"
+                value={selectedSub.x ?? 0.5}
+                onChange={(e) => updateSubtitle(selectedSub.id, { x: Number(e.target.value) })}
+                aria-label="Caption Horizontal Position"
+                className="w-full accent-cyan-400"
+              />
+            </label>
+            <label>
+              <span className="text-[10px] text-slate-400">
+                Y Position ({Math.round((selectedSub.y ?? 0.9) * 100)}%)
+              </span>
+              <input
+                type="range"
+                min="0.08"
+                max="0.94"
+                step="0.02"
+                value={selectedSub.y ?? 0.9}
+                onChange={(e) => updateSubtitle(selectedSub.id, { y: Number(e.target.value) })}
+                aria-label="Caption Vertical Position"
+                className="w-full accent-cyan-400"
+              />
+            </label>
+          </div>
+
           <div className="grid grid-cols-2 gap-2">
             <label>
               <span className="text-[10px] text-slate-400">Start (s)</span>
@@ -308,16 +697,48 @@ export const ContextualInspectorSheet: React.FC<ContextualInspectorSheetProps> =
               />
             </label>
           </div>
-          <button
-            type="button"
-            onClick={() => {
-              deleteSubtitle(selectedSub.id);
-              onClearSelection();
-            }}
-            className="inline-flex items-center gap-1 rounded-lg bg-rose-500/20 text-rose-300 px-3 py-1.5 font-semibold cursor-pointer"
-          >
-            <Trash2 className="w-3.5 h-3.5" /> Remove Caption
-          </button>
+
+          <div className="flex flex-wrap items-center gap-1.5 pt-1 border-t border-white/10">
+            <button
+              type="button"
+              onClick={() => updateSubtitle(selectedSub.id, { x: 0.5, y: 0.9 })}
+              className="rounded-lg bg-white/10 px-2 py-1.5 text-[11px] font-semibold cursor-pointer"
+            >
+              Reset Bottom
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                updateCurrentProject((p) => ({
+                  ...p,
+                  subtitles: (p.subtitles ?? []).map((s) => ({
+                    ...s,
+                    fontFamily: selectedSub.fontFamily,
+                    fontSize: selectedSub.fontSize,
+                    color: selectedSub.color,
+                    bgColor: selectedSub.bgColor,
+                    highlightColor: selectedSub.highlightColor,
+                    boxStyle: selectedSub.boxStyle,
+                    y: selectedSub.y,
+                  })),
+                }));
+                showToast('Applied caption style to all cues');
+              }}
+              className="rounded-lg bg-cyan-500/20 text-cyan-300 px-2 py-1.5 text-[11px] font-semibold cursor-pointer"
+            >
+              Apply to All
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                deleteSubtitle(selectedSub.id);
+                onClearSelection();
+              }}
+              className="inline-flex items-center gap-1 rounded-lg bg-rose-500/20 text-rose-300 px-2.5 py-1.5 font-semibold ml-auto cursor-pointer"
+            >
+              <Trash2 className="w-3.5 h-3.5" /> Remove
+            </button>
+          </div>
         </div>
       )}
 

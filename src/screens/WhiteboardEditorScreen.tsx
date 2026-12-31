@@ -1,9 +1,9 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Copy, Eraser, Layers, Lock, Sparkles, Trash2 } from 'lucide-react';
 import { useStudioStore } from '../store/useStudioStore';
-import { getProjectTotalDuration } from '../engine/sceneRenderer';
+import { computeSubtitleHitBox, getProjectTotalDuration } from '../engine/sceneRenderer';
 import { anchorsToBezierPath } from '../engine/svgPathEngine';
-import { decodeAudioClipToBuffer } from '../services/voiceStudio';
+import { decodeAudioClipToBuffer, scheduleSpeechForAudioClips } from '../services/voiceStudio';
 import { StudioTopBar } from '../components/studio/StudioTopBar';
 import { StudioPreviewStage } from '../components/studio/StudioPreviewStage';
 import {
@@ -39,6 +39,7 @@ export const WhiteboardEditorScreen: React.FC = () => {
     copySelectedElement,
     pasteElement,
     clipboardElement,
+    updateSubtitle,
     reframeCanvas,
     showToast,
   } = useStudioStore();
@@ -59,16 +60,27 @@ export const WhiteboardEditorScreen: React.FC = () => {
   const [liveStroke, setLiveStroke] = useState<Array<{ x: number; y: number }>>([]);
   const [bezierAnchors, setBezierAnchors] = useState<Array<{ x: number; y: number }>>([]);
 
-  const dragActionRef = useRef<{
-    type: 'move' | 'resize';
-    id: string;
-    startX: number;
-    startY: number;
-    origX: number;
-    origY: number;
-    origW: number;
-    origH: number;
-  } | null>(null);
+  const dragActionRef = useRef<
+    | {
+        type: 'move' | 'resize';
+        id: string;
+        startX: number;
+        startY: number;
+        origX: number;
+        origY: number;
+        origW: number;
+        origH: number;
+      }
+    | {
+        type: 'move-subtitle';
+        id: string;
+        startX: number;
+        startY: number;
+        origNormX: number;
+        origNormY: number;
+      }
+    | null
+  >(null);
   const pinchRef = useRef<{ dist: number; startZoom: number } | null>(null);
   const activePointersRef = useRef<Map<number, { x: number; y: number }>>(new Map());
   const rafRef = useRef<number | null>(null);
@@ -89,6 +101,11 @@ export const WhiteboardEditorScreen: React.FC = () => {
     const totalDur = getProjectTotalDuration(currentProject);
     lastFrameRef.current = performance.now();
 
+    const stopSpeech = scheduleSpeechForAudioClips(
+      currentProject.audioClips,
+      useStudioStore.getState().playhead
+    );
+
     const startAudio = async () => {
       if (typeof AudioContext === 'undefined' || currentProject.audioClips.length === 0) return;
       const ctx = new AudioContext();
@@ -96,6 +113,15 @@ export const WhiteboardEditorScreen: React.FC = () => {
       const startPlayhead = useStudioStore.getState().playhead;
       for (const clip of currentProject.audioClips) {
         if (clip.muted) continue;
+        // Skip synthetic cadence placeholder tones if real Web Speech API is speaking this clip
+        if (
+          clip.ttsMeta &&
+          (clip.ttsMeta.engine === 'web-speech' || clip.ttsMeta.engine === 'offline-phoneme') &&
+          typeof window !== 'undefined' &&
+          'speechSynthesis' in window
+        ) {
+          continue;
+        }
         const buf = await decodeAudioClipToBuffer(ctx, clip);
         if (!buf || audioCtxRef.current !== ctx) continue;
         const clipLen = (clip.trimEnd - clip.trimStart) || clip.duration;
@@ -129,6 +155,7 @@ export const WhiteboardEditorScreen: React.FC = () => {
     rafRef.current = requestAnimationFrame(tick);
 
     return () => {
+      stopSpeech();
       if (rafRef.current) cancelAnimationFrame(rafRef.current);
       if (audioCtxRef.current) {
         void audioCtxRef.current.close();
@@ -136,6 +163,16 @@ export const WhiteboardEditorScreen: React.FC = () => {
       }
     };
   }, [isPlaying, currentProject?.id]);
+
+  // Selecting an element from Timeline collapses unrelated drawers so ONLY its inspector shows
+  useEffect(() => {
+    if (selectedElementId) {
+      if (isPlaying) setIsPlaying(false);
+      if (activeTool && activeTool !== 'animation' && activeTool !== 'effects' && activeTool !== 'layers') {
+        setActiveTool(null);
+      }
+    }
+  }, [selectedElementId]);
 
   if (!currentProject) {
     return <div className="p-6 text-center text-slate-300">No active project loaded.</div>;
@@ -233,7 +270,41 @@ export const WhiteboardEditorScreen: React.FC = () => {
       return;
     }
 
-    // Check resize handle on selected element
+    // 1. Check active caption / subtitle overlay box first (allows tapping & free-dragging captions directly on screen!)
+    const activeSub = (currentProject.subtitles ?? []).find(
+      (s) => playhead >= s.startTime && playhead <= s.endTime
+    );
+    if (activeSub) {
+      const subBox = computeSubtitleHitBox(
+        currentProject.canvasWidth,
+        currentProject.canvasHeight,
+        activeSub,
+        playhead
+      );
+      if (
+        subBox &&
+        coords.x >= subBox.x - 14 &&
+        coords.x <= subBox.x + subBox.width + 14 &&
+        coords.y >= subBox.y - 14 &&
+        coords.y <= subBox.y + subBox.height + 14
+      ) {
+        if (isPlaying) setIsPlaying(false);
+        setActiveTool(null);
+        selectElement(null);
+        setSelectedTrackItem({ type: 'subtitle', id: activeSub.id });
+        dragActionRef.current = {
+          type: 'move-subtitle',
+          id: activeSub.id,
+          startX: coords.x,
+          startY: coords.y,
+          origNormX: activeSub.x ?? 0.5,
+          origNormY: activeSub.y ?? 0.9,
+        };
+        return;
+      }
+    }
+
+    // 2. Check resize handle on selected element
     if (selectedElement && !selectedElement.locked) {
       const hx = selectedElement.x + selectedElement.width + 6;
       const hy = selectedElement.y + selectedElement.height + 6;
@@ -257,13 +328,15 @@ export const WhiteboardEditorScreen: React.FC = () => {
       .sort((a, b) => b.zIndex - a.zIndex)
       .find(
         (el) =>
-          coords.x >= el.x - 10 &&
-          coords.x <= el.x + el.width + 10 &&
-          coords.y >= el.y - 10 &&
-          coords.y <= el.y + el.height + 10
+          coords.x >= el.x - 12 &&
+          coords.x <= el.x + el.width + 12 &&
+          coords.y >= el.y - 12 &&
+          coords.y <= el.y + el.height + 12
       );
 
     if (hit) {
+      if (isPlaying) setIsPlaying(false);
+      setActiveTool(null);
       selectElement(hit.id, e.shiftKey);
       setSelectedTrackItem(null);
       if (!hit.locked) {
@@ -281,6 +354,7 @@ export const WhiteboardEditorScreen: React.FC = () => {
     } else {
       selectElement(null);
       setSelectedTrackItem(null);
+      setActiveTool(null);
     }
   };
 
@@ -312,6 +386,15 @@ export const WhiteboardEditorScreen: React.FC = () => {
       const d = dragActionRef.current;
       const dx = coords.x - d.startX;
       const dy = coords.y - d.startY;
+      if (d.type === 'move-subtitle') {
+        const nextNormX = Math.max(0.08, Math.min(0.92, d.origNormX + dx / (currentProject.canvasWidth || 1280)));
+        const nextNormY = Math.max(0.08, Math.min(0.94, d.origNormY + dy / (currentProject.canvasHeight || 720)));
+        updateSubtitle(d.id, {
+          x: Number(nextNormX.toFixed(3)),
+          y: Number(nextNormY.toFixed(3)),
+        });
+        return;
+      }
       if (d.type === 'move') {
         updateElement(d.id, { x: snapCoord(d.origX + dx), y: snapCoord(d.origY + dy) }, false);
       } else {
@@ -405,11 +488,20 @@ export const WhiteboardEditorScreen: React.FC = () => {
             isFullscreen={isFullscreenPreview}
             selectedElementId={selectedElementId}
             selectedElementIds={multiSelectedIds}
+            selectedSubtitleId={selectedTrackItem?.type === 'subtitle' ? selectedTrackItem.id : null}
             mode={mode}
             liveStroke={liveStroke}
             bezierAnchors={bezierAnchors}
             previewScale={previewScale}
-            onTogglePlay={() => setIsPlaying(!isPlaying)}
+            onTogglePlay={() => {
+              const nextPlay = !isPlaying;
+              if (nextPlay) {
+                setActiveTool(null);
+                selectElement(null);
+                setSelectedTrackItem(null);
+              }
+              setIsPlaying(nextPlay);
+            }}
             onStepFrames={(delta) => stepFrames(delta)}
             onSetZoom={setZoom}
             onToggleFullscreen={() => setIsFullscreenPreview((v) => !v)}
@@ -427,17 +519,26 @@ export const WhiteboardEditorScreen: React.FC = () => {
 
           <StudioMultiTrackTimeline
             selectedTrackItem={selectedTrackItem}
-            onSelectTrackItem={setSelectedTrackItem}
+            onSelectTrackItem={(item) => {
+              if (item) {
+                if (isPlaying) setIsPlaying(false);
+                setActiveTool(null);
+              }
+              setSelectedTrackItem(item);
+            }}
             onOpenTransitionPicker={(sceneId) => {
+              if (isPlaying) setIsPlaying(false);
               setActiveScene(sceneId);
+              setSelectedTrackItem(null);
               setActiveTool('transitions');
             }}
           />
         </div>
 
-        {/* 3. Contextual Editing Panel (auto-appears when Element, Audio, or Caption selected) */}
+        {/* 3. Contextual Editing Panel (hidden during playback preview or while bottom tool drawer is open) */}
         <ContextualInspectorSheet
           selectedTrackItem={selectedTrackItem}
+          hidden={isPlaying || activeTool !== null}
           onClearSelection={() => {
             selectElement(null);
             setSelectedTrackItem(null);
@@ -534,10 +635,25 @@ export const WhiteboardEditorScreen: React.FC = () => {
         )}
       </div>
 
-      {/* 4. CapCut/Filmora 12-Item Bottom Editing Toolbar + Expandable Bottom Sheets */}
+      {/* 4. CapCut/Filmora 12-Item Bottom Editing Toolbar (hidden cleanly during active playback preview) */}
       <StudioBottomToolSheets
         activeTool={activeTool}
-        onChangeTool={setActiveTool}
+        hidden={isPlaying}
+        onChangeTool={(nextTool) => {
+          if (nextTool) {
+            if (isPlaying) setIsPlaying(false);
+            setSelectedTrackItem(null);
+          }
+          setActiveTool(nextTool);
+        }}
+        onSelectSubtitle={(subId) => {
+          if (isPlaying) setIsPlaying(false);
+          selectElement(null);
+          setActiveTool(null);
+          const cue = (currentProject.subtitles ?? []).find((s) => s.id === subId);
+          if (cue) setPlayhead(Number((cue.startTime + 0.1).toFixed(2)));
+          setSelectedTrackItem({ type: 'subtitle', id: subId });
+        }}
         mode={mode}
         onChangeMode={setMode}
         drawStyle={drawStyle}

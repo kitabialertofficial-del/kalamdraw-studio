@@ -174,6 +174,8 @@ export interface CanvasElement {
   textShadowBlur?: number;
 }
 
+export type SubtitleBoxStyle = 'pill' | 'card' | 'outline' | 'minimal';
+
 export interface SubtitleCue {
   id: string;
   sceneId: string;
@@ -181,6 +183,14 @@ export interface SubtitleCue {
   endTime: number;
   text: string;
   language: 'hi' | 'en' | 'auto';
+  x?: number; // normalized 0..1 horizontal center (default 0.5)
+  y?: number; // normalized 0..1 vertical center (default 0.90)
+  fontSize?: number; // canonical px (optional override)
+  fontFamily?: string;
+  color?: string;
+  bgColor?: string;
+  highlightColor?: string;
+  boxStyle?: SubtitleBoxStyle;
 }
 
 export interface VolumeAutomationPoint {
@@ -213,7 +223,7 @@ export interface AudioClip {
     voiceName: string;
     rate: number;
     pitch: number;
-    engine: 'piper-local' | 'espeak-wasm' | 'web-speech' | 'offline-phoneme';
+    engine: 'android-tts' | 'piper-local' | 'espeak-wasm' | 'web-speech' | 'offline-phoneme';
   };
 }
 

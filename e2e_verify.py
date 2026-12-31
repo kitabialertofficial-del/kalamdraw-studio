@@ -83,6 +83,8 @@ try:
         page.wait_for_selector("nav[aria-label='Bottom Editing Toolbar']")
 
         page.click("div[aria-label='Aspect Ratio Switcher'] >> button:has-text('9:16')")
+        time.sleep(0.3)
+        page.screenshot(path="test-artifacts/up_02_916_portrait.png")
         page.click("div[aria-label='Aspect Ratio Switcher'] >> button:has-text('16:9')")
         page.click("nav[aria-label='Bottom Editing Toolbar'] >> button:has-text('Text')")
         page.click("button:has-text('Add Text')")
@@ -90,7 +92,23 @@ try:
         time.sleep(0.4)
         page.screenshot(path="test-artifacts/up_02_nle_mobile.png")
         page.click("button[aria-label='Close Contextual Panel']")
-        page.click("button[aria-label='Collapse Tool Sheet']")
+
+        # Verify Captions tab -> Edit opens Free-Hand Caption Studio
+        page.click("nav[aria-label='Bottom Editing Toolbar'] >> button:has-text('Captions')")
+        page.locator("button[title='Edit Caption']").first.click()
+        page.wait_for_selector("textarea[aria-label='Caption Text']")
+        page.fill("textarea[aria-label='Caption Text']", "कस्टम कैप्शन एडिट टेस्ट!")
+        time.sleep(0.3)
+        page.screenshot(path="test-artifacts/up_02_caption_edit.png")
+        page.click("button[aria-label='Close Contextual Panel']")
+
+        # Verify Preview-Only playback mode hides bottom toolbar & inspector leaving Preview + Timeline
+        page.click("button[aria-label='Play Playback']")
+        time.sleep(0.4)
+        assert page.locator("nav[aria-label='Bottom Editing Toolbar']").count() == 0, "Bottom toolbar should hide during playback!"
+        page.screenshot(path="test-artifacts/up_02_preview_only.png")
+        page.click("button[aria-label='Pause Playback']")
+        page.wait_for_selector("nav[aria-label='Bottom Editing Toolbar']")
 
         page.set_viewport_size({"width": 1280, "height": 800})
         time.sleep(0.3)

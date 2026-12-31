@@ -85,14 +85,11 @@ export function smartReframeProject(
   targetWidth: number,
   targetHeight: number
 ): WhiteboardProject {
-  const oldW = project.canvasWidth || 1280;
-  const oldH = project.canvasHeight || 720;
-  const scaleX = targetWidth / oldW;
-  const scaleY = targetHeight / oldH;
-  const uniformScale = Math.min(scaleX, scaleY);
-
-  const offsetX = (targetWidth - oldW * uniformScale) / 2;
-  const offsetY = (targetHeight - oldH * uniformScale) / 2;
+  const isPortraitTarget = targetHeight > targetWidth;
+  const safeW = targetWidth * (isPortraitTarget ? 0.88 : 0.84);
+  const safeH = targetHeight * (isPortraitTarget ? 0.66 : 0.78);
+  const safeLeft = (targetWidth - safeW) / 2;
+  const safeTop = isPortraitTarget ? targetHeight * 0.14 : (targetHeight - safeH) / 2;
 
   return {
     ...project,
@@ -100,22 +97,47 @@ export function smartReframeProject(
     canvasWidth: targetWidth,
     canvasHeight: targetHeight,
     updatedAt: Date.now(),
-    scenes: project.scenes.map((sc) => ({
-      ...sc,
-      elements: sc.elements.map((el) => ({
-        ...el,
-        x: Math.round(el.x * uniformScale + offsetX),
-        y: Math.round(el.y * uniformScale + offsetY),
-        width: Math.max(24, Math.round(el.width * uniformScale)),
-        height: Math.max(24, Math.round(el.height * uniformScale)),
-        fontSize: el.fontSize ? Math.max(14, Math.round(el.fontSize * uniformScale)) : el.fontSize,
-        keyframes: el.keyframes?.map((kf) => ({
-          ...kf,
-          x: kf.x !== undefined ? Math.round(kf.x * uniformScale + offsetX) : undefined,
-          y: kf.y !== undefined ? Math.round(kf.y * uniformScale + offsetY) : undefined,
-        })),
-      })),
-    })),
+    scenes: project.scenes.map((sc) => {
+      if (sc.elements.length === 0) return sc;
+      const minX = Math.min(...sc.elements.map((e) => e.x));
+      const minY = Math.min(...sc.elements.map((e) => e.y));
+      const maxX = Math.max(...sc.elements.map((e) => e.x + Math.max(24, e.width)));
+      const maxY = Math.max(...sc.elements.map((e) => e.y + Math.max(24, e.height)));
+      const contentW = Math.max(120, maxX - minX);
+      const contentH = Math.max(120, maxY - minY);
+
+      const fitScale = Math.min(safeW / contentW, safeH / contentH);
+      const scaledW = contentW * fitScale;
+      const scaledH = contentH * fitScale;
+      const originX = safeLeft + (safeW - scaledW) / 2;
+      const originY = safeTop + (safeH - scaledH) / 2;
+
+      return {
+        ...sc,
+        elements: sc.elements.map((el) => {
+          const nextW = Math.max(28, Math.round(el.width * fitScale));
+          const nextH = Math.max(28, Math.round(el.height * fitScale));
+          const nextX = Math.round((el.x - minX) * fitScale + originX);
+          const nextY = Math.round((el.y - minY) * fitScale + originY);
+          const nextFontSize = el.fontSize
+            ? Math.max(isPortraitTarget ? 28 : 26, Math.min(96, Math.round(el.fontSize * fitScale)))
+            : el.fontSize;
+          return {
+            ...el,
+            x: nextX,
+            y: nextY,
+            width: nextW,
+            height: nextH,
+            fontSize: nextFontSize,
+            keyframes: el.keyframes?.map((kf) => ({
+              ...kf,
+              x: kf.x !== undefined ? Math.round((kf.x - minX) * fitScale + originX) : undefined,
+              y: kf.y !== undefined ? Math.round((kf.y - minY) * fitScale + originY) : undefined,
+            })),
+          };
+        }),
+      };
+    }),
   };
 }
 

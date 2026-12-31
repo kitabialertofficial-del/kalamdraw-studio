@@ -33,6 +33,7 @@ import {
 import {
   computeWaveformPeaks,
   decodeAudioClipToBuffer,
+  scheduleSpeechForAudioClips,
   synthesizeOfflineNarrationWav,
 } from '../services/voiceStudio';
 import type { BoardBackgroundType, HandStyleId } from '../types/studio';
@@ -121,6 +122,11 @@ export const HomeScreen: React.FC = () => {
     const totalDur = getProjectTotalDuration(currentProject);
     lastFrameRef.current = performance.now();
 
+    const stopSpeech = scheduleSpeechForAudioClips(
+      currentProject.audioClips,
+      useStudioStore.getState().playhead
+    );
+
     const startAudio = async () => {
       if (typeof AudioContext === 'undefined' || currentProject.audioClips.length === 0) return;
       const ctx = new AudioContext();
@@ -128,6 +134,14 @@ export const HomeScreen: React.FC = () => {
       const startPlayhead = useStudioStore.getState().playhead;
       for (const clip of currentProject.audioClips) {
         if (clip.muted) continue;
+        if (
+          clip.ttsMeta &&
+          (clip.ttsMeta.engine === 'web-speech' || clip.ttsMeta.engine === 'offline-phoneme') &&
+          typeof window !== 'undefined' &&
+          'speechSynthesis' in window
+        ) {
+          continue;
+        }
         const buf = await decodeAudioClipToBuffer(ctx, clip);
         if (!buf || audioCtxRef.current !== ctx) continue;
         const len = (clip.trimEnd - clip.trimStart) || clip.duration;
@@ -164,6 +178,7 @@ export const HomeScreen: React.FC = () => {
     rafRef.current = requestAnimationFrame(tick);
 
     return () => {
+      stopSpeech();
       if (rafRef.current) cancelAnimationFrame(rafRef.current);
       if (audioCtxRef.current) {
         void audioCtxRef.current.close();
@@ -531,17 +546,32 @@ export const HomeScreen: React.FC = () => {
             </div>
           </div>
 
-          <div className="flex-1 flex items-center justify-center p-3 min-h-[220px] sm:min-h-[280px] bg-[#080a0e]">
+          <div
+            className={`flex-1 flex items-center justify-center p-3 bg-[#080a0e] ${
+              currentProject && currentProject.canvasHeight > currentProject.canvasWidth
+                ? 'min-h-[300px] sm:min-h-[350px]'
+                : 'min-h-[220px] sm:min-h-[280px]'
+            }`}
+          >
             {currentProject && resolved ? (
-              <StudioCanvasPreview
-                project={currentProject}
-                scene={resolved.scene}
-                sceneTime={resolved.sceneLocalTime}
-                subtitleText={activeSubtitle}
-                subtitleCue={activeSubtitleCue}
-                previewScale={0.75}
-                className="max-h-[250px] sm:max-h-[300px] max-w-full rounded-lg shadow-2xl ring-1 ring-white/10"
-              />
+              <div
+                style={{ aspectRatio: `${currentProject.canvasWidth} / ${currentProject.canvasHeight}` }}
+                className={`mx-auto flex items-center justify-center ${
+                  currentProject.canvasHeight > currentProject.canvasWidth
+                    ? 'h-[280px] sm:h-[330px] max-w-full'
+                    : 'w-full max-w-[540px] max-h-[250px] sm:max-h-[300px]'
+                }`}
+              >
+                <StudioCanvasPreview
+                  project={currentProject}
+                  scene={resolved.scene}
+                  sceneTime={resolved.sceneLocalTime}
+                  subtitleText={activeSubtitle}
+                  subtitleCue={activeSubtitleCue}
+                  previewScale={0.75}
+                  className="w-full h-full rounded-lg shadow-2xl ring-1 ring-white/10"
+                />
+              </div>
             ) : (
               <p className="text-xs text-slate-400">Create or generate a project to preview video.</p>
             )}

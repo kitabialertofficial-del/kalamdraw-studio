@@ -64,9 +64,11 @@ export const VoiceStudioScreen: React.FC = () => {
       },
     });
     showToast(
-      res.engine === 'piper-local'
-        ? 'Generated Piper TTS voiceover!'
-        : 'Generated offline voice track (Web Speech preview available)'
+      res.engine === 'android-tts'
+        ? `Generated offline Android speech (${res.duration}s)!`
+        : res.engine === 'piper-local'
+          ? 'Generated Piper TTS voiceover!'
+          : 'Generated voiceover track (live SpeechSynthesis synced on Play)'
     );
   };
 

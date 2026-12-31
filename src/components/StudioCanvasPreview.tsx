@@ -8,14 +8,24 @@ interface Props {
   sceneTime: number;
   selectedElementId?: string | null;
   selectedElementIds?: string[];
+  selectedSubtitleId?: string | null;
   showSelectionBox?: boolean;
   editorMode?: boolean;
   subtitleText?: string;
   subtitleCue?: {
+    id?: string;
     text: string;
     startTime: number;
     endTime: number;
     currentTime: number;
+    x?: number;
+    y?: number;
+    fontSize?: number;
+    fontFamily?: string;
+    color?: string;
+    bgColor?: string;
+    highlightColor?: string;
+    boxStyle?: 'pill' | 'card' | 'outline' | 'minimal';
   };
   previewScale?: number;
   className?: string;
@@ -31,6 +41,7 @@ export const StudioCanvasPreview: React.FC<Props> = ({
   sceneTime,
   selectedElementId,
   selectedElementIds,
+  selectedSubtitleId,
   showSelectionBox = false,
   editorMode = false,
   subtitleText,
@@ -46,6 +57,7 @@ export const StudioCanvasPreview: React.FC<Props> = ({
 
   const renderW = Math.max(320, Math.round(project.canvasWidth * previewScale));
   const renderH = Math.max(240, Math.round(project.canvasHeight * previewScale));
+  const isPortrait = project.canvasHeight > project.canvasWidth;
 
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -56,6 +68,7 @@ export const StudioCanvasPreview: React.FC<Props> = ({
     renderSceneAtTime(ctx, scene, sceneTime, project.canvasWidth, project.canvasHeight, {
       selectedElementId,
       selectedElementIds,
+      selectedSubtitleId,
       showSelectionBox,
       editorMode,
       projectOverlays: editorMode ? project : undefined,
@@ -68,6 +81,7 @@ export const StudioCanvasPreview: React.FC<Props> = ({
     sceneTime,
     selectedElementId,
     selectedElementIds,
+    selectedSubtitleId,
     showSelectionBox,
     editorMode,
     subtitleText,
@@ -93,7 +107,9 @@ export const StudioCanvasPreview: React.FC<Props> = ({
       ref={canvasRef}
       width={renderW}
       height={renderH}
-      className={`studio-touch-canvas block max-w-full max-h-full rounded-xl shadow-lg border border-slate-300/60 dark:border-slate-700 ${className}`}
+      className={`studio-touch-canvas block mx-auto ${
+        isPortrait ? 'h-full w-auto max-w-full max-h-full' : 'w-full h-auto max-w-full max-h-full'
+      } rounded-xl shadow-lg border border-slate-300/60 dark:border-slate-700 ${className}`}
       style={{ aspectRatio: `${project.canvasWidth} / ${project.canvasHeight}` }}
       onPointerDown={(e) => onPointerDown?.(e, toCanonicalCoords(e))}
       onPointerMove={(e) => onPointerMove?.(e, toCanonicalCoords(e))}

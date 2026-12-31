@@ -260,6 +260,22 @@ function applyClipMask(ctx: CanvasRenderingContext2D, mask: ClipMaskShape | unde
   ctx.clip();
 }
 
+export interface SubtitleCueRenderInput {
+  id?: string;
+  text: string;
+  startTime: number;
+  endTime: number;
+  currentTime: number;
+  x?: number;
+  y?: number;
+  fontSize?: number;
+  fontFamily?: string;
+  color?: string;
+  bgColor?: string;
+  highlightColor?: string;
+  boxStyle?: 'pill' | 'card' | 'outline' | 'minimal';
+}
+
 export interface SceneRenderResult {
   activeHandTip?: {
     x: number;
@@ -278,13 +294,9 @@ export function renderSceneAtTime(
   options?: {
     selectedElementId?: string | null;
     selectedElementIds?: string[];
+    selectedSubtitleId?: string | null;
     showSubtitles?: string;
-    subtitleCue?: {
-      text: string;
-      startTime: number;
-      endTime: number;
-      currentTime: number;
-    };
+    subtitleCue?: SubtitleCueRenderInput;
     showSelectionBox?: boolean;
     editorMode?: boolean;
     projectOverlays?: WhiteboardProject;
@@ -300,12 +312,17 @@ export function renderSceneAtTime(
   let slideOffsetY = 0;
   let zoomScale = 1;
   let clipRect: [number, number, number, number] | null = null;
+  let eraseSweepProgress: number | null = null;
 
   if (scene.transitionIn !== 'none' && sceneTime < scene.transitionDuration && scene.transitionDuration > 0) {
     const tp = Math.max(0, Math.min(1, sceneTime / scene.transitionDuration));
     if (scene.transitionIn === 'fade' || scene.transitionIn === 'dissolve') sceneAlpha = tp;
     if (scene.transitionIn === 'wipe-left') clipRect = [0, 0, cw * tp, ch];
     if (scene.transitionIn === 'wipe-right') clipRect = [cw * (1 - tp), 0, cw * tp, ch];
+    if (scene.transitionIn === 'erase-sweep') {
+      clipRect = [0, 0, cw * tp, ch];
+      eraseSweepProgress = tp;
+    }
     if (scene.transitionIn === 'slide-up') slideOffsetY = (1 - tp) * ch * 0.2;
     if (scene.transitionIn === 'zoom-in') zoomScale = 0.72 + 0.28 * tp;
   }
@@ -316,6 +333,13 @@ export function renderSceneAtTime(
     ctx.clip();
   }
   ctx.globalAlpha = sceneAlpha;
+  if (scene.effect && scene.effect !== 'none') {
+    if (scene.effect === 'ink-contrast') ctx.filter = 'contrast(1.42) saturate(1.1)';
+    else if (scene.effect === 'sepia-vintage') ctx.filter = 'sepia(0.85) contrast(1.06)';
+    else if (scene.effect === 'grayscale') ctx.filter = 'grayscale(1)';
+    else if (scene.effect === 'soft-glow') ctx.filter = 'brightness(1.06) saturate(1.15)';
+    else if (scene.effect === 'chalk-grain') ctx.filter = 'contrast(1.18) brightness(1.04)';
+  }
   if (zoomScale !== 1) {
     ctx.translate(cw / 2, ch / 2);
     ctx.scale(zoomScale, zoomScale);
@@ -505,6 +529,8 @@ export function renderSceneAtTime(
     ctx.restore();
   }
 
+  ctx.filter = 'none';
+
   if (scene.effect && scene.effect !== 'none') {
     if (scene.effect === 'vignette') {
       const vg = ctx.createRadialGradient(cw / 2, ch / 2, Math.min(cw, ch) * 0.28, cw / 2, ch / 2, Math.max(cw, ch) * 0.72);
@@ -513,9 +539,39 @@ export function renderSceneAtTime(
       ctx.fillStyle = vg;
       ctx.fillRect(0, 0, cw, ch);
     } else if (scene.effect === 'sepia-vintage') {
-      ctx.fillStyle = 'rgba(180, 120, 40, 0.12)';
+      ctx.fillStyle = 'rgba(180, 120, 40, 0.14)';
       ctx.fillRect(0, 0, cw, ch);
+    } else if (scene.effect === 'soft-glow') {
+      const glow = ctx.createRadialGradient(cw / 2, ch / 2, 10, cw / 2, ch / 2, Math.max(cw, ch) * 0.65);
+      glow.addColorStop(0, 'rgba(255, 255, 255, 0.14)');
+      glow.addColorStop(1, 'rgba(56, 189, 248, 0.08)');
+      ctx.fillStyle = glow;
+      ctx.fillRect(0, 0, cw, ch);
+    } else if (scene.effect === 'chalk-grain') {
+      ctx.save();
+      ctx.fillStyle = 'rgba(255, 255, 255, 0.06)';
+      for (let gx = 12; gx < cw; gx += 38) {
+        for (let gy = 14; gy < ch; gy += 34) {
+          if (((gx * 13 + gy * 7) % 11) < 3) ctx.fillRect(gx, gy, 2, 2);
+        }
+      }
+      ctx.restore();
     }
+  }
+
+  // Board Eraser Sweep bar transition
+  if (eraseSweepProgress !== null && eraseSweepProgress > 0 && eraseSweepProgress < 1) {
+    const sweepX = cw * eraseSweepProgress;
+    ctx.save();
+    ctx.fillStyle = 'rgba(15, 23, 42, 0.25)';
+    ctx.fillRect(sweepX - 8, 0, 10, ch);
+    ctx.fillStyle = '#334155';
+    ctx.beginPath();
+    ctx.roundRect(Math.max(0, sweepX - 18), ch * 0.35, 22, ch * 0.3, 6);
+    ctx.fill();
+    ctx.fillStyle = '#e2e8f0';
+    ctx.fillRect(Math.max(0, sweepX - 6), ch * 0.36, 8, ch * 0.28);
+    ctx.restore();
   }
 
   // Hand overlay
@@ -545,7 +601,10 @@ export function renderSceneAtTime(
       endTime: Math.max(1, scene.duration),
       currentTime: sceneTime,
     };
-    renderSubtitleOverlay(ctx, cw, ch, cue);
+    const isSubSelected = Boolean(
+      options?.showSelectionBox && cue.id && options?.selectedSubtitleId === cue.id
+    );
+    renderSubtitleOverlay(ctx, cw, ch, cue, sx, isSubSelected);
   }
 
   ctx.restore();
@@ -941,11 +1000,53 @@ function renderTextElement(
   return tip;
 }
 
+export function computeSubtitleHitBox(
+  canonW: number,
+  canonH: number,
+  cue: Pick<SubtitleCueRenderInput, 'text' | 'startTime' | 'endTime' | 'x' | 'y' | 'fontSize'>,
+  currentTime: number
+): { x: number; y: number; width: number; height: number } | null {
+  const subtitle = cue.text.trim();
+  if (!subtitle) return null;
+  const fontSize = Math.max(16, cue.fontSize ?? Math.round(canonH * 0.038));
+  const words = subtitle.split(/\s+/).filter(Boolean);
+  const cueDur = Math.max(0.4, cue.endTime - cue.startTime);
+  const rel = Math.max(0, currentTime - cue.startTime);
+  const progress = Math.max(0, Math.min(1, rel / cueDur));
+  const activeWordIdx = Math.min(words.length - 1, Math.floor(progress * words.length));
+  const maxWordsWindow = 7;
+  const half = Math.floor(maxWordsWindow / 2);
+  let winStart = Math.max(0, activeWordIdx - half);
+  const winEnd = Math.min(words.length, winStart + maxWordsWindow);
+  if (winEnd - winStart < maxWordsWindow) {
+    winStart = Math.max(0, winEnd - maxWordsWindow);
+  }
+  const visibleWords = words.slice(winStart, winEnd);
+  const approxTextW = visibleWords.reduce(
+    (sum, w) => sum + w.length * fontSize * 0.56,
+    Math.max(0, visibleWords.length - 1) * fontSize * 0.34
+  );
+  const padX = Math.round(fontSize * 1.1);
+  const padY = Math.round(fontSize * 0.55);
+  const boxW = Math.min(canonW * 0.92, Math.max(fontSize * 4, approxTextW + padX * 2));
+  const boxH = fontSize + padY * 2;
+  const cx = Math.max(boxW / 2 + 8, Math.min(canonW - boxW / 2 - 8, (cue.x ?? 0.5) * canonW));
+  const cy = Math.max(boxH / 2 + 8, Math.min(canonH - boxH / 2 - 8, (cue.y ?? 0.9) * canonH));
+  return {
+    x: cx - boxW / 2,
+    y: cy - boxH / 2,
+    width: boxW,
+    height: boxH,
+  };
+}
+
 function renderSubtitleOverlay(
   ctx: CanvasRenderingContext2D,
   cw: number,
   ch: number,
-  cue: { text: string; startTime: number; endTime: number; currentTime: number }
+  cue: SubtitleCueRenderInput,
+  sx = 1,
+  isSelected = false
 ): void {
   const subtitle = cue.text.trim();
   if (!subtitle) return;
@@ -954,13 +1055,15 @@ function renderSubtitleOverlay(
   const cueDur = Math.max(0.4, cue.endTime - cue.startTime);
   const rel = Math.max(0, cue.currentTime - cue.startTime);
   const progress = Math.max(0, Math.min(1, rel / cueDur));
-  // Smooth entrance animation over first 0.25s
+  // Smooth entrance animation over first 0.22s
   const enterT = Math.min(1, rel / 0.22);
-  const slideOffset = (1 - enterT) * 14;
+  const slideOffset = (1 - enterT) * 12;
   ctx.globalAlpha *= 0.25 + 0.75 * enterT;
 
-  const fontSize = Math.max(16, Math.round(ch * 0.038));
-  ctx.font = `700 ${fontSize}px "Noto Sans Devanagari", "Kalam", "Inter", sans-serif`;
+  const canonFontSize = Math.max(16, cue.fontSize ?? Math.round((ch / Math.max(0.1, sx)) * 0.038));
+  const fontSize = Math.max(14, Math.round(canonFontSize * sx));
+  const fontFamily = cue.fontFamily || '"Noto Sans Devanagari", "Kalam", "Inter", sans-serif';
+  ctx.font = `700 ${fontSize}px ${fontFamily}`;
   ctx.textBaseline = 'middle';
 
   // Keep Devanagari conjuncts & matras completely intact by splitting on whitespace only
@@ -992,22 +1095,30 @@ function renderSubtitleOverlay(
   const maxBoxW = cw * 0.92;
   const boxW = Math.min(maxBoxW, totalWordsW + padX * 2);
   const boxH = fontSize + padY * 2;
-  const x = (cw - boxW) / 2;
-  const y = ch - boxH - Math.round(ch * 0.04) + slideOffset;
+  const centerX = Math.max(boxW / 2 + 8, Math.min(cw - boxW / 2 - 8, (cue.x ?? 0.5) * cw));
+  const centerY = Math.max(boxH / 2 + 8, Math.min(ch - boxH / 2 - 8, (cue.y ?? 0.9) * ch)) + slideOffset;
+  const x = centerX - boxW / 2;
+  const y = centerY - boxH / 2;
 
-  // Backdrop pill with subtle sky rim glow
-  ctx.fillStyle = 'rgba(11, 15, 25, 0.88)';
-  ctx.strokeStyle = 'rgba(56, 189, 248, 0.45)';
-  ctx.lineWidth = 1.5;
-  ctx.beginPath();
-  ctx.roundRect(x, y, boxW, boxH, 14);
-  ctx.fill();
-  ctx.stroke();
+  const boxStyle = cue.boxStyle ?? 'pill';
+  const bgColor = cue.bgColor ?? 'rgba(11, 15, 25, 0.88)';
+  const highlightColor = cue.highlightColor ?? '#0ea5e9';
+  const baseTextColor = cue.color ?? (boxStyle === 'minimal' || boxStyle === 'outline' ? '#0f172a' : '#f8fafc');
 
-  // Render words inside backdrop pill, clamping scale if needed for wide screens
+  if (boxStyle === 'pill' || boxStyle === 'card') {
+    ctx.fillStyle = bgColor;
+    ctx.strokeStyle = 'rgba(56, 189, 248, 0.45)';
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.roundRect(x, y, boxW, boxH, boxStyle === 'pill' ? Math.round(boxH / 2) : 10);
+    ctx.fill();
+    ctx.stroke();
+  }
+
+  // Render words inside caption box, clamping scale if needed
   const contentScale = totalWordsW > maxBoxW - padX * 2 ? (maxBoxW - padX * 2) / totalWordsW : 1;
   ctx.save();
-  ctx.translate(cw / 2, y + boxH / 2);
+  ctx.translate(centerX, centerY);
   ctx.scale(contentScale, contentScale);
 
   let drawX = -totalWordsW / 2;
@@ -1019,20 +1130,49 @@ function renderSubtitleOverlay(
     const isSpoken = i < localActiveIdx;
 
     if (isCurrent) {
-      // Animated active word highlight pill
-      ctx.fillStyle = '#0ea5e9';
+      ctx.fillStyle = highlightColor;
       ctx.beginPath();
       ctx.roundRect(drawX - 6, -fontSize * 0.62, ww + 12, fontSize * 1.24, 7);
       ctx.fill();
       ctx.fillStyle = '#090d16';
     } else {
-      ctx.fillStyle = isSpoken ? '#f8fafc' : '#cbd5e1';
+      if (boxStyle === 'outline') {
+        ctx.strokeStyle = '#ffffff';
+        ctx.lineWidth = Math.max(3, fontSize * 0.16);
+        ctx.lineJoin = 'round';
+        ctx.strokeText(w, drawX, 1);
+      }
+      ctx.fillStyle = isSpoken
+        ? baseTextColor
+        : boxStyle === 'minimal' || boxStyle === 'outline'
+          ? baseTextColor
+          : '#cbd5e1';
     }
 
     ctx.fillText(w, drawX, 1);
     drawX += ww + spaceW;
   }
   ctx.restore();
+
+  if (isSelected) {
+    ctx.save();
+    ctx.strokeStyle = '#22d3ee';
+    ctx.lineWidth = 2;
+    ctx.setLineDash([6, 4]);
+    ctx.strokeRect(x - 5, y - 5, boxW + 10, boxH + 10);
+    ctx.setLineDash([]);
+    ctx.fillStyle = '#22d3ee';
+    for (const [hx, hy] of [
+      [x - 5, y - 5],
+      [x + boxW + 5, y - 5],
+      [x + boxW + 5, y + boxH + 5],
+      [x - 5, y + boxH + 5],
+    ]) {
+      ctx.fillRect(hx - 4, hy - 4, 8, 8);
+    }
+    ctx.restore();
+  }
+
   ctx.restore();
 }
 

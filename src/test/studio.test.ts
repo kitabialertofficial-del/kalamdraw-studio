@@ -12,6 +12,7 @@ import {
 import { generateProceduralByConcept } from '../engine/proceduralGenerator';
 import { discoverAssets } from '../services/assetIntelligence';
 import { analyzeLineToVisualPlan } from '../engine/storyComposer';
+import { computeSubtitleHitBox } from '../engine/sceneRenderer';
 import {
   analyzeScript,
   generateStoryboardFromScript,
@@ -341,5 +342,45 @@ describe('KalamDraw Studio — Regression & Upgraded Features Suite', () => {
     expect(textElements[0].text).not.toBe(line);
     expect(visualElements.every((el) => el.handStyle === 'left-marker-hand')).toBe(true);
     expect(storyboard.subtitles[0].text).toBe(line);
+  });
+
+  it('Reframes 16:9 -> 9:16 -> 16:9 cleanly without collapsing element sizes or off-centering', () => {
+    const base = createStarterProject('Reframe Roundtrip', 'hi', '16:9');
+    const firstEl = base.scenes[0].elements[0];
+    const origWidthRatio = firstEl.width / base.canvasWidth;
+
+    const portrait = smartReframeProject(base, '9:16', 720, 1280);
+    expect(portrait.canvasWidth).toBe(720);
+    expect(portrait.canvasHeight).toBe(1280);
+    const pEls = portrait.scenes[0].elements;
+    const pCenterAvg =
+      pEls.reduce((sum, e) => sum + (e.x + e.width / 2), 0) / Math.max(1, pEls.length);
+    expect(pCenterAvg).toBeGreaterThan(150);
+    expect(pCenterAvg).toBeLessThan(570);
+
+    const backToLandscape = smartReframeProject(portrait, '16:9', 1280, 720);
+    const restoredEl = backToLandscape.scenes[0].elements[0];
+    expect(restoredEl.width / backToLandscape.canvasWidth).toBeGreaterThan(origWidthRatio * 0.65);
+  });
+
+  it('Computes accurate free-hand caption hitbox from normalized X/Y coordinates', () => {
+    const boxDefault = computeSubtitleHitBox(
+      1280,
+      720,
+      { text: 'रोहन स्कूल जाता है', startTime: 0, endTime: 4 },
+      1.2
+    );
+    expect(boxDefault).not.toBeNull();
+    expect(boxDefault!.y).toBeGreaterThan(550);
+
+    const boxTopLeft = computeSubtitleHitBox(
+      1280,
+      720,
+      { text: 'रोहन स्कूल जाता है', startTime: 0, endTime: 4, x: 0.25, y: 0.22, fontSize: 34 },
+      1.2
+    );
+    expect(boxTopLeft).not.toBeNull();
+    expect(boxTopLeft!.x + boxTopLeft!.width / 2).toBeLessThan(520);
+    expect(boxTopLeft!.y + boxTopLeft!.height / 2).toBeLessThan(260);
   });
 });
