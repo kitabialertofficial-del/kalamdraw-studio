@@ -1,4 +1,6 @@
 import type {
+  AssetItem,
+  AudioClip,
   BoardBackgroundType,
   DrawingToolStyle,
   HandStyleId,
@@ -7,81 +9,48 @@ import type {
   WhiteboardProject,
   WhiteboardScene,
 } from '../types/studio';
+import type {
+  CharacterRegistryEntry,
+  HybridAnimationStyle,
+  ScriptAudioAlignmentResult,
+  StageBGenerationOptions,
+  StageBGenerationResult,
+  StoryboardLineDraft,
+  VoiceoverInput,
+  WorkflowInputMode,
+} from '../types/storyboard';
 import { containsDevanagari } from './fonts';
-import { detectSilenceRegionsFromWav, synthesizeOfflineNarrationWav } from './voiceStudio';
+import { synthesizeOfflineNarrationWav } from './voiceStudio';
 import { extractDocumentText } from './importManager';
-import { analyzeLineToVisualPlan, buildCompositeSceneElements } from '../engine/storyComposer';
-
-const HINDI_CONCEPT_KEYWORDS: Array<{ pattern: RegExp; concept: string }> = [
-  { pattern: /(साइकिल|bicycle|cycle|bike)/i, concept: 'boy bicycle' },
-  { pattern: /(स्कूल|विद्यालय|school|college)/i, concept: 'school' },
-  { pattern: /(रोहन|लड़का|छात्र|boy|kid|student)/i, concept: 'boy student' },
-  { pattern: /(लड़की|बेटी|छात्रा|girl)/i, concept: 'girl student' },
-  { pattern: /(शिक्षा|पढ़ाई|किताब|ज्ञान|education|book|study|learn)/i, concept: 'book' },
-  { pattern: /(शिक्षक|अध्यापक|व्यक्ति|आदमी|teacher|person|human|people)/i, concept: 'teacher' },
-  { pattern: /(किसान|खेत|गांव|farmer|farm|village)/i, concept: 'farmer farm' },
-  { pattern: /(डॉक्टर|अस्पताल|स्वास्थ्य|doctor|hospital|health)/i, concept: 'doctor hospital' },
-  { pattern: /(घर|मकान|परिवार|home|house|family)/i, concept: 'house' },
-  { pattern: /(पैसा|रुपया|बचत|बैंक|व्यापार|मुनाफा|money|rupee|finance|bank|profit|business|growth)/i, concept: 'bar chart growth' },
-  { pattern: /(कंप्यूटर|लैपटॉप|तकनीक|इंटरनेट|एआई|कोड|computer|laptop|tech|ai|software|internet)/i, concept: 'laptop ai' },
-  { pattern: /(मोबाइल|फोन|ऐप|एंड्रॉइड|mobile|phone|smartphone|app|android)/i, concept: 'smartphone' },
-  { pattern: /(विचार|आइडिया|सोच|उपाय|रोशनी|idea|think|light|bulb|smart|tip)/i, concept: 'lightbulb idea' },
-  { pattern: /(पेड़|पौधा|प्रकृति|पर्यावरण|हरा|हरे|tree|plant|nature|environment|green)/i, concept: 'tree nature' },
-  { pattern: /(रॉकेट|सफलता|तेज|लक्ष्य|स्टार्टअप|rocket|launch|success|startup|fast|goal)/i, concept: 'rocket' },
-  { pattern: /(विज्ञान|अणु|प्रयोग|रसायन|भौतिक|science|atom|physics|chemistry|biology)/i, concept: 'science atom' },
-  { pattern: /(समय|घड़ी|टाइम|नियोजन|clock|time|schedule|hour)/i, concept: 'clock' },
-  { pattern: /(कार|गाड़ी|सफर|यात्रा|car|vehicle|drive|road|travel)/i, concept: 'car' },
-  { pattern: /(जीत|पुरस्कार|ट्रॉफी|trophy|win|award)/i, concept: 'trophy' },
-];
+import { buildStageBElementsFromDraft } from '../engine/storyComposer';
+import {
+  analyzeWorkflowToStoryboard,
+  buildStoryboardDraftFromScript,
+  estimateSentenceDuration,
+  splitStorySentences,
+} from '../engine/storyAnalyzer';
 
 export async function parseScriptFile(file: File): Promise<string> {
   return await extractDocumentText(file);
 }
 
 export function extractVisualConcept(sentence: string): string {
-  for (const rule of HINDI_CONCEPT_KEYWORDS) {
-    if (rule.pattern.test(sentence)) {
-      return rule.concept;
-    }
-  }
-  const tokens = sentence
-    .replace(/[।.,!?;:"'()\[\]]/g, ' ')
-    .split(/\s+/)
-    .filter((w) => w.length >= 3);
-  return tokens[0] || 'idea';
+  const { drafts } = buildStoryboardDraftFromScript('preview', sentence);
+  const d = drafts[0];
+  if (!d) return 'empty input';
+  if (d.validationStatus === 'needs-review') return 'needs-review';
+  return (
+    d.objectsInvolved[0] ||
+    (d.charactersInvolved[0] ? `${d.charactersInvolved[0]} ${d.mainAction}` : d.location)
+  );
 }
 
 export function splitScriptIntoBeats(script: string): string[] {
-  const clean = script.replace(/\r\n/g, '\n').trim();
-  if (!clean) return [];
-
-  const rawParagraphs = clean
-    .split(/\n+/)
-    .map((p) => p.trim())
-    .filter(Boolean);
-
-  const beats: string[] = [];
-  for (const para of rawParagraphs) {
-    const stripped = para.replace(/^(scene|दृश्य)\s*\d+\s*[:\-–]\s*/i, '').trim();
-    const sentences = stripped
-      .split(/(?<=[।.!?])\s+/)
-      .map((s) => s.trim())
-      .filter(Boolean);
-
-    // Line-by-line extraction so every individual story beat gets its own visual storyboard scene
-    for (const s of sentences) {
-      if (s) beats.push(s);
-    }
-  }
-  return beats.slice(0, 24);
+  return splitStorySentences(script);
 }
 
 export function estimateNarrationSeconds(text: string): number {
-  const words = text.trim().split(/\s+/).filter(Boolean).length;
-  const isHindi = containsDevanagari(text);
-  const wpm = isHindi ? 120 : 138;
-  const seconds = (words / wpm) * 60 + 1.6;
-  return Math.max(4.0, Math.min(24, Number(seconds.toFixed(1))));
+  return estimateSentenceDuration(text);
 }
 
 async function tryLocalOpenWeightSegmentation(
@@ -116,32 +85,58 @@ export interface AutoStoryboardOptions {
   backgroundType?: BoardBackgroundType;
   handStyle?: HandStyleId;
   toolStyle?: DrawingToolStyle;
+  visualTreatment?: HybridAnimationStyle;
   generateVoiceover?: boolean;
   allowOnlineAssets?: boolean;
   localLlmEndpoint?: string;
 }
 
-export async function generateStoryboardFromScript(
+/**
+ * STAGE A: Generates an editable line-by-line visual storyboard draft + Character Registry
+ * with optional Script + Audio alignment for Workflows A, B, and C.
+ */
+export async function generateStageADraft(
   project: WhiteboardProject,
-  scriptText: string,
-  options: AutoStoryboardOptions = {}
-): Promise<{
-  scenes: WhiteboardScene[];
-  subtitles: SubtitleCue[];
-  audioClips: WhiteboardProject['audioClips'];
-  assetSummary: { matched: number; procedurallyGenerated: number };
-}> {
-  const aiBeats = await tryLocalOpenWeightSegmentation(scriptText, options.localLlmEndpoint);
-  const beats = aiBeats
-    ? aiBeats.map((b) => ({
-        text: b.text,
-        headline: b.headline || b.text.split(/\s+/).slice(0, 5).join(' '),
-      }))
-    : splitScriptIntoBeats(scriptText).map((text) => ({
-        text,
-        headline: text.split(/\s+/).slice(0, 5).join(' ').replace(/[।.,!?]+$/, ''),
-      }));
+  options: {
+    mode: WorkflowInputMode;
+    scriptText?: string;
+    voiceClip?: VoiceoverInput;
+    transcriptText?: string;
+    visualTreatment?: HybridAnimationStyle;
+    localLlmEndpoint?: string;
+  }
+): Promise<ScriptAudioAlignmentResult> {
+  let effectiveScript = options.scriptText ?? '';
+  if (options.mode === 'script-only' && options.localLlmEndpoint) {
+    const aiBeats = await tryLocalOpenWeightSegmentation(
+      effectiveScript,
+      options.localLlmEndpoint
+    );
+    if (aiBeats && aiBeats.length > 0) {
+      effectiveScript = aiBeats.map((b) => b.text).join('\n');
+    }
+  }
 
+  return analyzeWorkflowToStoryboard({
+    projectId: project.id,
+    mode: options.mode,
+    scriptText: effectiveScript,
+    voiceClip: options.voiceClip,
+    transcriptText: options.transcriptText,
+    visualTreatment: options.visualTreatment ?? project.hybridStyle ?? 'selective-color',
+  });
+}
+
+/**
+ * STAGE B: Converts reviewed Stage A StoryboardLineDrafts + CharacterRegistry into
+ * synchronized WhiteboardScenes, Subtitles, AudioClips, and strictly project-owned Assets.
+ */
+export async function generateScenesFromStageADraft(
+  project: WhiteboardProject,
+  drafts: StoryboardLineDraft[],
+  characterRegistry: CharacterRegistryEntry[],
+  options: StageBGenerationOptions = {}
+): Promise<StageBGenerationResult> {
   const cw = project.canvasWidth;
   const ch = project.canvasHeight;
   const bgType = options.backgroundType ?? 'whiteboard';
@@ -152,71 +147,101 @@ export async function generateStoryboardFromScript(
   const transitions: TransitionType[] = ['none', 'wipe-left', 'fade', 'slide-up'];
   const scenes: WhiteboardScene[] = [];
   const subtitles: SubtitleCue[] = [];
-  const audioClips: WhiteboardProject['audioClips'] = [];
+  const audioClips: AudioClip[] = [];
+  const projectAssets: AssetItem[] = [];
 
   let globalCursor = 0;
   let matched = 0;
   let procedurallyGenerated = 0;
+  let flaggedCount = 0;
 
-  for (let i = 0; i < beats.length; i++) {
-    const beat = beats[i];
-    const sceneId = `scene-${Date.now()}-${i}`;
-    const duration = estimateNarrationSeconds(beat.text);
+  for (let i = 0; i < drafts.length; i++) {
+    const rawDraft = drafts[i];
+    const draft: StoryboardLineDraft = {
+      ...rawDraft,
+      projectId: project.id,
+      visualTreatment: options.visualTreatment ?? rawDraft.visualTreatment ?? 'selective-color',
+    };
+    const sceneId = `scene-${project.id.slice(-6)}-${Date.now()}-${i}`;
+    const hasAudioTimes =
+      options.existingVoiceClip &&
+      draft.audioStartTime !== undefined &&
+      draft.audioEndTime !== undefined &&
+      draft.audioEndTime > draft.audioStartTime;
 
-    // Line-by-line story comprehension -> Backdrop + Subject/Action + Destination/Prop!
-    const visualPlan = await analyzeLineToVisualPlan(
-      beat.text,
-      options.allowOnlineAssets ?? false
-    );
-    if (visualPlan.primaryAsset.source === 'procedural') procedurallyGenerated++;
-    else matched++;
-    if (visualPlan.secondaryAsset) procedurallyGenerated++;
+    const duration = hasAudioTimes
+      ? Math.max(1.8, Number((draft.audioEndTime! - draft.audioStartTime!).toFixed(2)))
+      : Math.max(2.0, draft.estimatedDuration || estimateSentenceDuration(draft.originalSentence));
 
-    const elements = buildCompositeSceneElements({
+    if (draft.validationStatus !== 'valid') {
+      flaggedCount++;
+    }
+
+    const built = await buildStageBElementsFromDraft({
+      draft,
+      characterRegistry,
       sceneId,
       sceneDuration: duration,
       cw,
       ch,
-      plan: visualPlan,
       backgroundType: bgType,
       handStyle,
       toolStyle,
+      allowOnlineAssets: options.allowOnlineAssets ?? false,
     });
+
+    matched += built.matchedOnlineCount;
+    procedurallyGenerated += built.proceduralCount;
+    for (const a of built.createdAssets) {
+      if (!projectAssets.some((x) => x.id === a.id)) {
+        projectAssets.push({ ...a, projectId: project.id });
+      }
+    }
+
+    const startCursor = hasAudioTimes ? draft.audioStartTime! : globalCursor;
+    const endCursor = Number((startCursor + duration).toFixed(2));
 
     scenes.push({
       id: sceneId,
       order: i,
-      title: `Scene ${i + 1}: ${visualPlan.headline.slice(0, 24)}`,
-      narrationText: beat.text,
+      title: `Scene ${i + 1}: ${draft.location}`,
+      narrationText: draft.originalSentence,
       duration,
       backgroundType: bgType,
-      backgroundColor: isDarkBoard ? '#16241d' : '#ffffff',
+      backgroundColor:
+        draft.visualTreatment === 'bw-cinematic'
+          ? isDarkBoard
+            ? '#09090b'
+            : '#f8fafc'
+          : isDarkBoard
+          ? '#16241d'
+          : '#ffffff',
       transitionIn: i === 0 ? 'none' : transitions[i % transitions.length],
       transitionDuration: 0.4,
-      elements,
+      elements: built.elements,
     });
 
     subtitles.push({
       id: `sub-${sceneId}`,
       sceneId,
-      startTime: Number(globalCursor.toFixed(2)),
-      endTime: Number((globalCursor + duration).toFixed(2)),
-      text: beat.text,
-      language: containsDevanagari(beat.text) ? 'hi' : 'en',
+      startTime: Number(startCursor.toFixed(2)),
+      endTime: endCursor,
+      text: draft.originalSentence,
+      language: containsDevanagari(draft.originalSentence) ? 'hi' : 'en',
     });
 
-    if (options.generateVoiceover !== false) {
-      const lang: 'hi' | 'en' = containsDevanagari(beat.text) ? 'hi' : 'en';
-      const synth = await synthesizeOfflineNarrationWav(beat.text, {
+    if (!options.existingVoiceClip && options.generateVoiceover !== false) {
+      const lang: 'hi' | 'en' = containsDevanagari(draft.originalSentence) ? 'hi' : 'en';
+      const synth = await synthesizeOfflineNarrationWav(draft.originalSentence, {
         language: lang,
-        durationSec: Math.max(2.0, duration - 0.3),
+        durationSec: Math.max(2.0, duration - 0.25),
       });
       audioClips.push({
         id: `voice-${sceneId}`,
         track: 'voice',
         name: `Voice Scene ${i + 1}`,
         sceneId,
-        startTime: globalCursor,
+        startTime: Number(startCursor.toFixed(2)),
         duration: synth.duration,
         trimStart: 0,
         trimEnd: synth.duration,
@@ -227,7 +252,7 @@ export async function generateStoryboardFromScript(
         dataUrl: synth.dataUrl,
         waveform: synth.waveform,
         ttsMeta: {
-          text: beat.text,
+          text: draft.originalSentence,
           language: lang,
           voiceName: lang === 'hi' ? 'Hindi Offline Voice' : 'English Offline Voice',
           rate: 1.0,
@@ -237,63 +262,83 @@ export async function generateStoryboardFromScript(
       });
     }
 
-    globalCursor += duration;
+    globalCursor = Math.max(globalCursor + duration, endCursor);
+  }
+
+  if (options.existingVoiceClip) {
+    const vc = options.existingVoiceClip;
+    const clipLen = Math.max(1, vc.duration || globalCursor);
+    audioClips.push({
+      id: `vo-${project.id.slice(-6)}-${Date.now()}`,
+      track: 'voice',
+      name: vc.name.slice(0, 28),
+      sceneId: scenes[0]?.id,
+      startTime: 0,
+      duration: clipLen,
+      trimStart: 0,
+      trimEnd: clipLen,
+      volume: 1,
+      fadeIn: 0.05,
+      fadeOut: 0.15,
+      sourceType: 'upload',
+      dataUrl: vc.dataUrl,
+      waveform: vc.waveform,
+    });
   }
 
   return {
     scenes,
     subtitles,
     audioClips,
-    assetSummary: { matched, procedurallyGenerated },
-  };
-}
-
-export interface ScriptAnalysisReport {
-  language: 'hi' | 'en' | 'bilingual';
-  wordCount: number;
-  beatCount: number;
-  totalEstimatedSec: number;
-  beats: Array<{
-    index: number;
-    text: string;
-    concept: string;
-    headline: string;
-    estimatedSec: number;
-  }>;
-}
-
-export function analyzeScript(script: string): ScriptAnalysisReport {
-  const rawBeats = splitScriptIntoBeats(script);
-  const words = script.trim().split(/\s+/).filter(Boolean);
-  const hasHi = containsDevanagari(script);
-  const hasEn = /[a-zA-Z]{2,}/.test(script);
-  const language: 'hi' | 'en' | 'bilingual' =
-    hasHi && hasEn ? 'bilingual' : hasHi ? 'hi' : 'en';
-
-  const beats = rawBeats.map((text, idx) => ({
-    index: idx,
-    text,
-    concept: extractVisualConcept(text),
-    headline: text.split(/\s+/).slice(0, 5).join(' ').replace(/[।.,!?]+$/, ''),
-    estimatedSec: estimateNarrationSeconds(text),
-  }));
-
-  const totalEstimatedSec = Number(
-    beats.reduce((sum, b) => sum + b.estimatedSec, 0).toFixed(1)
-  );
-
-  return {
-    language,
-    wordCount: words.length,
-    beatCount: beats.length,
-    totalEstimatedSec,
-    beats,
+    characterRegistry,
+    projectAssets,
+    assetSummary: { matched, procedurallyGenerated, flaggedCount },
   };
 }
 
 /**
- * Generates synchronized multi-element whiteboard scenes + hand-drawn illustrations + animated captions
- * directly from an uploaded, recorded, or synthesized voiceover audio clip.
+ * Convenience two-stage pipeline: runs Stage A draft + Stage B generation
+ * and returns drafts, registry, scenes, subtitles, audioClips, and project-scoped assets.
+ */
+export async function generateStoryboardFromScript(
+  project: WhiteboardProject,
+  scriptText: string,
+  options: AutoStoryboardOptions = {}
+): Promise<
+  StageBGenerationResult & {
+    drafts: StoryboardLineDraft[];
+  }
+> {
+  const stageA = await generateStageADraft(project, {
+    mode: 'script-only',
+    scriptText,
+    visualTreatment: options.visualTreatment ?? project.hybridStyle ?? 'selective-color',
+    localLlmEndpoint: options.localLlmEndpoint,
+  });
+
+  const stageB = await generateScenesFromStageADraft(
+    project,
+    stageA.drafts,
+    stageA.characterRegistry,
+    {
+      backgroundType: options.backgroundType,
+      handStyle: options.handStyle,
+      toolStyle: options.toolStyle,
+      visualTreatment: options.visualTreatment ?? project.hybridStyle ?? 'selective-color',
+      generateVoiceover: options.generateVoiceover,
+      allowOnlineAssets: options.allowOnlineAssets,
+    }
+  );
+
+  return {
+    ...stageB,
+    drafts: stageA.drafts,
+  };
+}
+
+/**
+ * Synchronizes an uploaded Voiceover clip with the two-stage storyboard engine.
+ * Rule 1 & Rule 7: NEVER substitutes a random or hardcoded story when no spoken transcript exists.
  */
 export async function generateStoryboardFromVoiceover(
   project: WhiteboardProject,
@@ -303,190 +348,102 @@ export async function generateStoryboardFromVoiceover(
     dataUrl: string;
     waveform: number[];
     language?: 'hi' | 'en';
+    segments?: Array<{ startTime: number; endTime: number; spokenText?: string }>;
   },
   options: {
     transcriptHint?: string;
+    scriptText?: string;
     backgroundType?: BoardBackgroundType;
     handStyle?: HandStyleId;
-    allowOnlineAssets?: boolean;
-    speechSegments?: Array<{ startTime: number; endTime: number }>;
+    toolStyle?: DrawingToolStyle;
+    visualTreatment?: HybridAnimationStyle;
+    speechSegments?: Array<{ startTime: number; endTime: number; spokenText?: string }>;
   } = {}
-): Promise<{
-  scenes: WhiteboardScene[];
-  subtitles: SubtitleCue[];
-  audioClips: WhiteboardProject['audioClips'];
-  assetSummary: { matched: number; procedurallyGenerated: number };
-}> {
-  const totalDur = Math.max(4.0, Number(voiceClip.duration.toFixed(2)));
-  const hintBeats = options.transcriptHint?.trim()
-    ? splitScriptIntoBeats(options.transcriptHint)
-    : [];
-
-  const detectedSegments =
-    options.speechSegments && options.speechSegments.length > 0
-      ? options.speechSegments
-      : voiceClip.dataUrl.startsWith('data:audio/wav;base64,')
-        ? (() => {
-            const gaps = detectSilenceRegionsFromWav(voiceClip.dataUrl, 0.025, 0.3);
-            if (gaps.length === 0) return [];
-            const segs: Array<{ startTime: number; endTime: number }> = [];
-            let prev = 0;
-            for (const g of gaps) {
-              const mid = Number(((g.start + g.end) / 2).toFixed(2));
-              if (mid - prev >= 1.2) {
-                segs.push({ startTime: prev, endTime: mid });
-                prev = mid;
-              }
-            }
-            if (totalDur - prev >= 0.8 || segs.length === 0) {
-              segs.push({ startTime: prev, endTime: totalDur });
-            } else {
-              segs[segs.length - 1].endTime = totalDur;
-            }
-            return segs;
-          })()
-        : [];
-
-  const sceneCount =
-    hintBeats.length > 0
-      ? hintBeats.length
-      : detectedSegments.length >= 2
-        ? detectedSegments.length
-        : Math.max(2, Math.min(12, Math.round(totalDur / 4.2)));
-
-  const durations: number[] = [];
-  if (hintBeats.length === 0 && detectedSegments.length === sceneCount) {
-    let used = 0;
-    for (let i = 0; i < sceneCount; i++) {
-      const segDur = Math.max(1.4, Number((detectedSegments[i].endTime - detectedSegments[i].startTime).toFixed(2)));
-      if (i === sceneCount - 1) {
-        durations.push(Math.max(1.4, Number((totalDur - used).toFixed(2))));
-      } else {
-        durations.push(segDur);
-        used += segDur;
-      }
-    }
-  } else if (hintBeats.length > 0) {
-    // Weight each spoken phrase across the full audio length by its spoken word count so voiceover + drawing stay in lockstep
-    const weights = hintBeats.map((b) => Math.max(2, b.trim().split(/\s+/).filter(Boolean).length));
-    const totalWeight = weights.reduce((a, b) => a + b, 0) || sceneCount;
-    let used = 0;
-    for (let i = 0; i < sceneCount; i++) {
-      if (i === sceneCount - 1) {
-        durations.push(Math.max(1.2, Number((totalDur - used).toFixed(2))));
-      } else {
-        const d = Math.max(1.4, Number(((weights[i] / totalWeight) * totalDur).toFixed(2)));
-        durations.push(d);
-        used += d;
-      }
-    }
-  } else {
-    const each = Number((totalDur / sceneCount).toFixed(2));
-    for (let i = 0; i < sceneCount; i++) {
-      durations.push(
-        i === sceneCount - 1
-          ? Math.max(1.4, Number((totalDur - each * (sceneCount - 1)).toFixed(2)))
-          : each
-      );
-    }
+): Promise<
+  StageBGenerationResult & {
+    drafts: StoryboardLineDraft[];
+    alignment: ScriptAudioAlignmentResult;
   }
+> {
+  const segments = options.speechSegments ?? voiceClip.segments;
+  const hasScript = Boolean(options.scriptText?.trim());
+  const mode: WorkflowInputMode = hasScript ? 'script-plus-audio' : 'audio-only';
 
-  const fallbackStoryLines =
-    voiceClip.language === 'hi'
-      ? [
-          'रोहन रोजाना साइकिल से स्कूल जाता है',
-          'कक्षा में किताबों से नया ज्ञान सीखता है',
-          'सपनों की उड़ान और सफलता हासिल करता है',
-        ]
-      : [
-          'Boy rides his bicycle to school',
-          'Students learn lessons from books',
-          'Teamwork achieves bright success',
-        ];
+  const stageA = await generateStageADraft(project, {
+    mode,
+    scriptText: options.scriptText,
+    transcriptText: options.transcriptHint,
+    voiceClip: {
+      ...voiceClip,
+      segments,
+    },
+    visualTreatment: options.visualTreatment ?? project.hybridStyle ?? 'selective-color',
+  });
 
-  const cw = project.canvasWidth;
-  const ch = project.canvasHeight;
-  const bgType = options.backgroundType ?? 'whiteboard';
-  const isDarkBoard = bgType === 'blackboard';
-  const handStyle = options.handStyle ?? project.defaultHandStyle;
-  const toolStyle = isDarkBoard ? 'chalk' : project.defaultToolStyle;
-
-  const scenes: WhiteboardScene[] = [];
-  const subtitles: SubtitleCue[] = [];
-  let cursor = 0;
-  let matched = 0;
-  let procedurallyGenerated = 0;
-
-  for (let i = 0; i < sceneCount; i++) {
-    const dur = durations[i];
-    const lineText = hintBeats[i] || fallbackStoryLines[i % fallbackStoryLines.length];
-    const visualPlan = await analyzeLineToVisualPlan(
-      lineText,
-      options.allowOnlineAssets ?? false
+  if (stageA.blockingError || stageA.drafts.length === 0) {
+    throw new Error(
+      stageA.blockingError ||
+        'Voiceover has no transcript sentences to illustrate. Please dictate or paste the spoken text.'
     );
-    if (visualPlan.primaryAsset.source === 'procedural') procedurallyGenerated++;
-    else matched++;
-    if (visualPlan.secondaryAsset) procedurallyGenerated++;
-
-    const sceneId = `vo-scene-${Date.now()}-${i}`;
-    const elements = buildCompositeSceneElements({
-      sceneId,
-      sceneDuration: dur,
-      cw,
-      ch,
-      plan: visualPlan,
-      backgroundType: bgType,
-      handStyle,
-      toolStyle,
-    });
-
-    scenes.push({
-      id: sceneId,
-      order: i,
-      title: `Voice Scene ${i + 1}: ${visualPlan.headline.slice(0, 20)}`,
-      narrationText: lineText,
-      duration: dur,
-      backgroundType: bgType,
-      backgroundColor: isDarkBoard ? '#16241d' : '#ffffff',
-      transitionIn: i === 0 ? 'none' : 'wipe-left',
-      transitionDuration: 0.4,
-      elements,
-    });
-
-    subtitles.push({
-      id: `vo-sub-${sceneId}`,
-      sceneId,
-      startTime: Number(cursor.toFixed(2)),
-      endTime: Number((cursor + dur).toFixed(2)),
-      text: lineText,
-      language: containsDevanagari(lineText) ? 'hi' : 'en',
-    });
-
-    cursor += dur;
   }
+
+  const stageB = await generateScenesFromStageADraft(
+    project,
+    stageA.drafts,
+    stageA.characterRegistry,
+    {
+      backgroundType: options.backgroundType,
+      handStyle: options.handStyle,
+      toolStyle: options.toolStyle,
+      visualTreatment: options.visualTreatment ?? project.hybridStyle ?? 'selective-color',
+      existingVoiceClip: {
+        ...voiceClip,
+        segments,
+      },
+    }
+  );
 
   return {
-    scenes,
-    subtitles,
-    audioClips: [
-      {
-        id: `vo-main-${Date.now()}`,
-        track: 'voice',
-        name: voiceClip.name.slice(0, 28),
-        sceneId: scenes[0]?.id,
-        startTime: 0,
-        duration: totalDur,
-        trimStart: 0,
-        trimEnd: totalDur,
-        volume: 1,
-        fadeIn: 0.05,
-        fadeOut: 0.15,
-        sourceType: 'upload',
-        dataUrl: voiceClip.dataUrl,
-        waveform: voiceClip.waveform,
-      },
-    ],
-    assetSummary: { matched, procedurallyGenerated },
+    ...stageB,
+    drafts: stageA.drafts,
+    alignment: stageA,
   };
 }
 
+export interface ScriptAnalysisReport {
+  language: 'hi' | 'en' | 'bilingual';
+  wordCount: number;
+  beatCount: number;
+  totalEstimatedSec: number;
+  beats: Array<{ index: number; text: string; concept: string; estimatedSec: number }>;
+}
+
+export function analyzeScript(script: string): ScriptAnalysisReport {
+  const { drafts } = buildStoryboardDraftFromScript('analyze', script);
+  const hasDevanagari = containsDevanagari(script);
+  const hasLatin = /[a-zA-Z]{2,}/.test(script);
+  const language: 'hi' | 'en' | 'bilingual' =
+    hasDevanagari && hasLatin ? 'bilingual' : hasDevanagari ? 'hi' : 'en';
+
+  const wordCount = script.trim().split(/\s+/).filter(Boolean).length;
+  const beats = drafts.map((d, idx) => ({
+    index: idx,
+    text: d.originalSentence,
+    concept:
+      d.validationStatus === 'needs-review'
+        ? 'needs-review'
+        : d.objectsInvolved[0] ||
+          (d.charactersInvolved[0] ? `${d.charactersInvolved[0]} ${d.mainAction}` : d.location),
+    estimatedSec: d.estimatedDuration,
+  }));
+
+  return {
+    language,
+    wordCount,
+    beatCount: beats.length,
+    totalEstimatedSec: Number(
+      beats.reduce((s, b) => s + b.estimatedSec, 0).toFixed(1)
+    ),
+    beats,
+  };
+}

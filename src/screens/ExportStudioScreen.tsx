@@ -63,9 +63,14 @@ export const ExportStudioScreen: React.FC = () => {
   const [rangeEndSec, setRangeEndSec] = useState(5);
   const [includeSubtitles, setIncludeSubtitles] = useState(true);
 
-  const [activeJob, setActiveJob] = useState<RenderJobStatus | null>(
-    renderJobs.find((j) => j.status === 'running' || j.status === 'paused') ?? null
-  );
+  const projectActiveJob =
+    renderJobs.find(
+      (j) =>
+        j.projectId === currentProject?.id &&
+        (j.status === 'running' || j.status === 'paused')
+    ) ?? null;
+
+  const [activeJob, setActiveJob] = useState<RenderJobStatus | null>(projectActiveJob);
   const [downloadBlob, setDownloadBlob] = useState<Blob | null>(null);
   const [downloadUrl, setDownloadUrl] = useState<string | null>(null);
   const [downloadName, setDownloadName] = useState<string>('');
@@ -79,15 +84,35 @@ export const ExportStudioScreen: React.FC = () => {
   const nativeAndroid = isNativeAndroid();
 
   useEffect(() => {
+    const curJob =
+      renderJobs.find(
+        (j) =>
+          j.projectId === currentProject?.id &&
+          (j.status === 'running' || j.status === 'paused')
+      ) ?? null;
+    setActiveJob(curJob);
+    setDownloadBlob(null);
+    setDownloadUrl(null);
+    setDownloadName('');
+    setDownloadMime('');
+    setThumbDataUrl(null);
+    setQcIssues(null);
+  }, [currentProject?.id]);
+
+  useEffect(() => {
     if (!nativeAndroid) return;
     void BackgroundRenderer.getDeviceHealth().then(setHealth).catch(() => {});
     void BackgroundRenderer.getActiveJobs()
       .then((res) => {
-        const running = res.jobs.find((j) => j.status === 'running' || j.status === 'paused');
+        const running = res.jobs.find(
+          (j) =>
+            j.projectId === currentProject?.id &&
+            (j.status === 'running' || j.status === 'paused')
+        );
         if (running) setActiveJob(running);
       })
       .catch(() => {});
-  }, [nativeAndroid]);
+  }, [nativeAndroid, currentProject?.id]);
 
   if (!currentProject) {
     return <div className="p-6 text-center">Create or open a project first.</div>;

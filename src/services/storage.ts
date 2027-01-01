@@ -227,7 +227,14 @@ class OfflineStorageEngine {
   }
 
   async saveProject(project: WhiteboardProject): Promise<void> {
-    const normalized = normalizeProject(project);
+    const normalized: WhiteboardProject = {
+      ...normalizeProject(project),
+      storyboardDraft: project.storyboardDraft,
+      characterRegistry: project.characterRegistry,
+      hybridStyle: project.hybridStyle,
+      scriptWorkflowMode: project.scriptWorkflowMode,
+      projectAssets: project.projectAssets,
+    };
     const payload = JSON.stringify(normalized);
     const db = await this.initSqlite();
     if (db) {
@@ -265,6 +272,14 @@ class OfflineStorageEngine {
   }
 
   async listProjects(): Promise<WhiteboardProject[]> {
+    const preserveExtras = (p: WhiteboardProject): WhiteboardProject => ({
+      ...normalizeProject(p),
+      storyboardDraft: p.storyboardDraft,
+      characterRegistry: p.characterRegistry,
+      hybridStyle: p.hybridStyle,
+      scriptWorkflowMode: p.scriptWorkflowMode,
+      projectAssets: p.projectAssets,
+    });
     const db = await this.initSqlite();
     if (db) {
       const res = db.exec(`SELECT payload FROM projects ORDER BY updated_at DESC`);
@@ -272,7 +287,7 @@ class OfflineStorageEngine {
         return res[0].values
           .map((row) => {
             try {
-              return normalizeProject(JSON.parse(String(row[0])) as WhiteboardProject);
+              return preserveExtras(JSON.parse(String(row[0])) as WhiteboardProject);
             } catch {
               return null;
             }
@@ -282,7 +297,7 @@ class OfflineStorageEngine {
     }
     const index = (await this.idbGet<Record<string, WhiteboardProject>>('projects_map_v1')) ?? {};
     return Object.values(index)
-      .map(normalizeProject)
+      .map(preserveExtras)
       .sort((a, b) => b.updatedAt - a.updatedAt);
   }
 
@@ -578,7 +593,14 @@ class OfflineStorageEngine {
 
   async exportProjectZip(project: WhiteboardProject): Promise<Blob> {
     const zip = new JSZip();
-    const sanitized = normalizeProject(project);
+    const sanitized: WhiteboardProject = {
+      ...normalizeProject(project),
+      storyboardDraft: project.storyboardDraft,
+      characterRegistry: project.characterRegistry,
+      hybridStyle: project.hybridStyle,
+      scriptWorkflowMode: project.scriptWorkflowMode,
+      projectAssets: project.projectAssets,
+    };
     zip.file('project.json', JSON.stringify(sanitized, null, 2));
     zip.file(
       'README.txt',
@@ -648,11 +670,19 @@ class OfflineStorageEngine {
     if (!obj.title || !Array.isArray(obj.scenes)) {
       throw new Error('Missing required project title or scenes');
     }
-    return normalizeProject({
-      ...obj,
-      id: obj.id || `proj-${Date.now()}`,
-      updatedAt: Date.now(),
-    });
+    const migratedId = obj.id || `proj-${Date.now()}`;
+    return {
+      ...normalizeProject({
+        ...obj,
+        id: migratedId,
+        updatedAt: Date.now(),
+      }),
+      storyboardDraft: obj.storyboardDraft?.map((d) => ({ ...d, projectId: migratedId })),
+      characterRegistry: obj.characterRegistry?.map((c) => ({ ...c, projectId: migratedId })),
+      hybridStyle: obj.hybridStyle,
+      scriptWorkflowMode: obj.scriptWorkflowMode,
+      projectAssets: obj.projectAssets?.map((a) => ({ ...a, projectId: migratedId })),
+    };
   }
 }
 

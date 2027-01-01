@@ -414,31 +414,48 @@ export const VoiceStudioScreen: React.FC = () => {
                       <button
                         type="button"
                         onClick={async () => {
-                          const transcript =
-                            clip.ttsMeta?.text ||
-                            currentProject.scriptSource ||
-                            currentProject.scenes.map((s) => s.narrationText).filter(Boolean).join('\n');
-                          const res = await generateStoryboardFromVoiceover(
-                            currentProject,
-                            {
-                              name: clip.name,
-                              duration: clip.duration,
-                              dataUrl: clip.dataUrl!,
-                              waveform: clip.waveform ?? new Array(48).fill(0.4),
-                              language: clip.ttsMeta?.language,
-                            },
-                            { transcriptHint: transcript }
-                          );
-                          updateCurrentProject((p) => ({
-                            ...p,
-                            scenes: res.scenes,
-                            subtitles: res.subtitles,
-                            audioClips: [...p.audioClips.filter((c) => c.id !== clip.id && c.track !== 'voice'), ...res.audioClips],
-                          }));
-                          if (res.scenes[0]) setActiveScene(res.scenes[0].id);
-                          setPlayhead(0.2);
-                          setScreen('editor');
-                          showToast(`Created ${res.scenes.length} drawn scenes synced to "${clip.name}"!`);
+                          try {
+                            const transcript =
+                              clip.ttsMeta?.text ||
+                              currentProject.scriptSource ||
+                              currentProject.scenes.map((s) => s.narrationText).filter(Boolean).join('\n');
+                            const res = await generateStoryboardFromVoiceover(
+                              currentProject,
+                              {
+                                name: clip.name,
+                                duration: clip.duration,
+                                dataUrl: clip.dataUrl!,
+                                waveform: clip.waveform ?? new Array(48).fill(0.4),
+                                language: clip.ttsMeta?.language,
+                              },
+                              {
+                                transcriptHint: transcript,
+                                scriptText: currentProject.scriptSource?.trim() || undefined,
+                              }
+                            );
+                            updateCurrentProject((p) => ({
+                              ...p,
+                              storyboardDraft: res.drafts,
+                              characterRegistry: res.characterRegistry,
+                              projectAssets: res.projectAssets,
+                              scenes: res.scenes,
+                              subtitles: res.subtitles,
+                              audioClips: [
+                                ...p.audioClips.filter((c) => c.id !== clip.id && c.track !== 'voice'),
+                                ...res.audioClips,
+                              ],
+                            }));
+                            if (res.scenes[0]) setActiveScene(res.scenes[0].id);
+                            setPlayhead(0.2);
+                            setScreen('editor');
+                            showToast(`Created ${res.scenes.length} drawn scenes synced to "${clip.name}"!`);
+                          } catch (err) {
+                            showToast(
+                              err instanceof Error
+                                ? err.message
+                                : 'Add script/transcript in Script Studio before generating scenes from audio'
+                            );
+                          }
                         }}
                         className="inline-flex items-center gap-1 rounded-lg bg-rose-500 hover:bg-rose-400 text-white px-2.5 py-1.5 text-xs font-bold cursor-pointer"
                       >

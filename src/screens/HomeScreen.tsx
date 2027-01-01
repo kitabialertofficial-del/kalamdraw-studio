@@ -271,6 +271,10 @@ export const HomeScreen: React.FC = () => {
       updateCurrentProject((p) => ({
         ...p,
         scriptSource: scriptText,
+        scriptWorkflowMode: 'script-only',
+        storyboardDraft: res.drafts,
+        characterRegistry: res.characterRegistry,
+        projectAssets: res.projectAssets,
         scenes: res.scenes,
         subtitles: res.subtitles,
         audioClips: [...p.audioClips.filter((c) => c.track !== 'voice'), ...res.audioClips],
@@ -278,7 +282,11 @@ export const HomeScreen: React.FC = () => {
       if (res.scenes[0]) setActiveScene(res.scenes[0].id);
       setPlayhead(0.2);
       setIsPlaying(true);
-      showToast(`Video ready in preview: ${res.scenes.length} whiteboard scenes created!`);
+      showToast(
+        res.assetSummary.flaggedCount > 0
+          ? `Created ${res.scenes.length} scenes (${res.assetSummary.flaggedCount} need review in Script Studio)`
+          : `Video ready in preview: ${res.scenes.length} story-matched scenes created!`
+      );
     } finally {
       setBusy(false);
     }
@@ -412,6 +420,10 @@ export const HomeScreen: React.FC = () => {
   };
 
   const handleGenerateVoiceoverVideo = async () => {
+    if (!voClip && !voTranscript.trim()) {
+      showToast('Upload voiceover audio or enter/dictate spoken text first.');
+      return;
+    }
     setBusy(true);
     try {
       let proj = currentProject;
@@ -425,8 +437,7 @@ export const HomeScreen: React.FC = () => {
 
       let activeVoice = voClip;
       if (!activeVoice) {
-        const line =
-          voTranscript.trim() || 'शिक्षा और विचार से हमारा भविष्य उज्ज्वल बनता है।';
+        const line = voTranscript.trim();
         const lang: 'hi' | 'en' = /[\u0900-\u097F]/.test(line) ? 'hi' : 'en';
         const synth = await synthesizeOfflineNarrationWav(line, {
           language: lang,
@@ -450,6 +461,10 @@ export const HomeScreen: React.FC = () => {
       updateCurrentProject((p) => ({
         ...p,
         scriptSource: voTranscript || p.scriptSource,
+        scriptWorkflowMode: 'audio-only',
+        storyboardDraft: res.drafts,
+        characterRegistry: res.characterRegistry,
+        projectAssets: res.projectAssets,
         scenes: res.scenes,
         subtitles: res.subtitles,
         audioClips: [...p.audioClips.filter((c) => c.track !== 'voice'), ...res.audioClips],
@@ -457,7 +472,13 @@ export const HomeScreen: React.FC = () => {
       if (res.scenes[0]) setActiveScene(res.scenes[0].id);
       setPlayhead(0.2);
       setIsPlaying(true);
-      showToast(`Created ${res.scenes.length} voiceover-synced scenes in preview!`);
+      showToast(
+        res.alignment.mismatches.length > 0
+          ? `Created ${res.scenes.length} scenes (${res.alignment.mismatches.length} script/audio timing notice(s))`
+          : `Created ${res.scenes.length} voiceover-synced scenes in preview!`
+      );
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Transcript required to match voiceover scenes');
     } finally {
       setBusy(false);
     }

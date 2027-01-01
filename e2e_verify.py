@@ -54,8 +54,18 @@ try:
 
         # Verify Right Dropdown Option 1: Script Studio shows ONLY Script Studio (no mobile bottom nav)
         page.click("button[role='menuitem']:has-text('1. Script Studio')")
-        page.wait_for_selector("text=AI Script-to-Video Studio")
+        page.wait_for_selector("text=Script-to-Storyboard & Scene Studio")
         assert page.locator("nav[aria-label='Mobile Bottom Navigation']").count() == 0, "Script Studio should hide bottom nav!"
+
+        # Test Stage A -> Stage B mandatory pipeline with 5-sentence Rohan story
+        page.click("button:has-text('A. Script Only')")
+        page.click("button:has-text('Rohan Morning → Classroom (5 Scenes)')")
+        page.click("button:has-text('Stage A: Analyze & Build Draft Storyboard')")
+        page.wait_for_selector("text=Project Character Continuity Registry (1)")
+        page.wait_for_selector("text=Stage A Visual Storyboard Draft (5 Lines")
+        page.screenshot(path="test-artifacts/up_01b_stage_a_draft.png")
+        page.click("button:has-text('Stage B: Generate 5 Whiteboard Scenes')")
+        page.wait_for_selector("text=Stage B complete: 5 synchronized scenes", timeout=10000)
         page.screenshot(path="test-artifacts/up_01b_script_only.png")
 
         # Test Center Header Analysis Modal & Generate Modal
@@ -171,6 +181,8 @@ try:
         page.wait_for_selector("textarea[aria-label='Video Narration Script']")
         script_val = page.input_value("textarea[aria-label='Video Narration Script']")
         assert script_val == "", f"New Project leaked old script text: {script_val!r}"
+        assert page.locator("text=Stage A Visual Storyboard Draft").count() == 0, "New Project leaked Stage A draft!"
+        assert page.locator("text=Project Character Continuity Registry").count() == 0, "New Project leaked character registry!"
 
         browser.close()
 finally:
@@ -179,3 +191,5 @@ finally:
 print("E2E_ERRORS:", len(errors))
 for e in errors:
     print(e)
+if errors:
+    raise SystemExit(1)
