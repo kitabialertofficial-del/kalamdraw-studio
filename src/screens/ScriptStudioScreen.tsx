@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { FileUp, Play, Sparkles, Wand2 } from 'lucide-react';
 import { useStudioStore } from '../store/useStudioStore';
 import { generateStoryboardFromScript, parseScriptFile } from '../services/scriptAutomation';
@@ -30,14 +30,25 @@ export const ScriptStudioScreen: React.FC = () => {
   } = useStudioStore();
 
   const [script, setScript] = useState(
-    currentProject?.scriptSource || SAMPLE_STORY_SCRIPT
+    currentProject?.scriptSource ?? ''
   );
-  const [boardType, setBoardType] = useState<BoardBackgroundType>('whiteboard');
-  const [handStyle, setHandStyle] = useState<HandStyleId>('right-marker-hand');
+  const [boardType, setBoardType] = useState<BoardBackgroundType>(
+    currentProject?.scenes[0]?.backgroundType ?? 'whiteboard'
+  );
+  const [handStyle, setHandStyle] = useState<HandStyleId>(
+    currentProject?.defaultHandStyle ?? 'right-marker-hand'
+  );
   const [generateVoice, setGenerateVoice] = useState(true);
   const [allowOnlineAssets, setAllowOnlineAssets] = useState(false);
   const [busy, setBusy] = useState(false);
   const [summary, setSummary] = useState<string | null>(null);
+
+  useEffect(() => {
+    setScript(currentProject?.scriptSource ?? '');
+    setBoardType(currentProject?.scenes[0]?.backgroundType ?? 'whiteboard');
+    setHandStyle(currentProject?.defaultHandStyle ?? 'right-marker-hand');
+    setSummary(null);
+  }, [currentProject?.id]);
 
   const handleImportFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];

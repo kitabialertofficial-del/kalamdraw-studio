@@ -309,6 +309,7 @@ export async function generateStoryboardFromVoiceover(
     backgroundType?: BoardBackgroundType;
     handStyle?: HandStyleId;
     allowOnlineAssets?: boolean;
+    speechSegments?: Array<{ startTime: number; endTime: number }>;
   } = {}
 ): Promise<{
   scenes: WhiteboardScene[];
@@ -321,31 +322,70 @@ export async function generateStoryboardFromVoiceover(
     ? splitScriptIntoBeats(options.transcriptHint)
     : [];
 
-  const gaps = voiceClip.dataUrl.startsWith('data:audio/wav;base64,')
-    ? detectSilenceRegionsFromWav(voiceClip.dataUrl, 0.025, 0.3)
-    : [];
+  const detectedSegments =
+    options.speechSegments && options.speechSegments.length > 0
+      ? options.speechSegments
+      : voiceClip.dataUrl.startsWith('data:audio/wav;base64,')
+        ? (() => {
+            const gaps = detectSilenceRegionsFromWav(voiceClip.dataUrl, 0.025, 0.3);
+            if (gaps.length === 0) return [];
+            const segs: Array<{ startTime: number; endTime: number }> = [];
+            let prev = 0;
+            for (const g of gaps) {
+              const mid = Number(((g.start + g.end) / 2).toFixed(2));
+              if (mid - prev >= 1.2) {
+                segs.push({ startTime: prev, endTime: mid });
+                prev = mid;
+              }
+            }
+            if (totalDur - prev >= 0.8 || segs.length === 0) {
+              segs.push({ startTime: prev, endTime: totalDur });
+            } else {
+              segs[segs.length - 1].endTime = totalDur;
+            }
+            return segs;
+          })()
+        : [];
 
   const sceneCount =
     hintBeats.length > 0
       ? hintBeats.length
-      : Math.max(2, Math.min(6, Math.round(totalDur / 4.5)));
+      : detectedSegments.length >= 2
+        ? detectedSegments.length
+        : Math.max(2, Math.min(12, Math.round(totalDur / 4.2)));
 
   const durations: number[] = [];
-  if (gaps.length >= sceneCount - 1 && hintBeats.length === 0) {
-    let prev = 0;
-    for (let i = 0; i < sceneCount - 1; i++) {
-      const splitPoint = Number(((gaps[i].start + gaps[i].end) / 2).toFixed(2));
-      const d = Math.max(2.5, splitPoint - prev);
-      durations.push(d);
-      prev += d;
+  if (hintBeats.length === 0 && detectedSegments.length === sceneCount) {
+    let used = 0;
+    for (let i = 0; i < sceneCount; i++) {
+      const segDur = Math.max(1.4, Number((detectedSegments[i].endTime - detectedSegments[i].startTime).toFixed(2)));
+      if (i === sceneCount - 1) {
+        durations.push(Math.max(1.4, Number((totalDur - used).toFixed(2))));
+      } else {
+        durations.push(segDur);
+        used += segDur;
+      }
     }
-    durations.push(Math.max(2.5, Number((totalDur - prev).toFixed(2))));
+  } else if (hintBeats.length > 0) {
+    // Weight each spoken phrase across the full audio length by its spoken word count so voiceover + drawing stay in lockstep
+    const weights = hintBeats.map((b) => Math.max(2, b.trim().split(/\s+/).filter(Boolean).length));
+    const totalWeight = weights.reduce((a, b) => a + b, 0) || sceneCount;
+    let used = 0;
+    for (let i = 0; i < sceneCount; i++) {
+      if (i === sceneCount - 1) {
+        durations.push(Math.max(1.2, Number((totalDur - used).toFixed(2))));
+      } else {
+        const d = Math.max(1.4, Number(((weights[i] / totalWeight) * totalDur).toFixed(2)));
+        durations.push(d);
+        used += d;
+      }
+    }
   } else {
     const each = Number((totalDur / sceneCount).toFixed(2));
     for (let i = 0; i < sceneCount; i++) {
       durations.push(
         i === sceneCount - 1
-          ? Math.max(2.5, Number((totalDur - each * (sceneCount - 1)).toFixed(2)))
+          ? Math.max(1.4, Number((totalDur - each * (sceneCount - 1)).toFixed(2)))
           : each
       );
     }

@@ -33,9 +33,11 @@ import {
 import {
   computeWaveformPeaks,
   decodeAudioClipToBuffer,
+  detectSpeechSegmentsFromPcm,
   scheduleSpeechForAudioClips,
   synthesizeOfflineNarrationWav,
 } from '../services/voiceStudio';
+import { startSpeechDictation } from '../native/nativeSpeech';
 import type { BoardBackgroundType, HandStyleId } from '../types/studio';
 
 const DEFAULT_STORY_SCRIPT =
@@ -74,10 +76,14 @@ export const HomeScreen: React.FC = () => {
   const [lowStorageMb, setLowStorageMb] = useState<number | null>(null);
   const [builderMode, setBuilderMode] = useState<'script' | 'voiceover'>('script');
   const [scriptText, setScriptText] = useState(
-    currentProject?.scriptSource || DEFAULT_STORY_SCRIPT
+    currentProject?.scriptSource ?? ''
   );
-  const [boardStyle, setBoardStyle] = useState<BoardBackgroundType>('whiteboard');
-  const [handStyle, setHandStyle] = useState<HandStyleId>('right-marker-hand');
+  const [boardStyle, setBoardStyle] = useState<BoardBackgroundType>(
+    currentProject?.scenes[0]?.backgroundType ?? 'whiteboard'
+  );
+  const [handStyle, setHandStyle] = useState<HandStyleId>(
+    currentProject?.defaultHandStyle ?? 'right-marker-hand'
+  );
   const [autoVoice, setAutoVoice] = useState(true);
   const [busy, setBusy] = useState(false);
 
@@ -88,9 +94,12 @@ export const HomeScreen: React.FC = () => {
     duration: number;
     dataUrl: string;
     waveform: number[];
+    segments?: Array<{ startTime: number; endTime: number }>;
   } | null>(null);
   const [recording, setRecording] = useState(false);
+  const [dictating, setDictating] = useState(false);
   const recRef = useRef<MediaRecorder | null>(null);
+  const speechStopRef = useRef<(() => void) | null>(null);
   const chunksRef = useRef<BlobPart[]>([]);
 
   // Playback refs for middle preview
@@ -100,6 +109,14 @@ export const HomeScreen: React.FC = () => {
 
   const activeJob = renderJobs.find((j) => j.status === 'running' || j.status === 'paused');
   const isHi = settings.language === 'hi';
+
+  useEffect(() => {
+    setScriptText(currentProject?.scriptSource ?? '');
+    setBoardStyle(currentProject?.scenes[0]?.backgroundType ?? 'whiteboard');
+    setHandStyle(currentProject?.defaultHandStyle ?? 'right-marker-hand');
+    setVoTranscript('');
+    setVoClip(null);
+  }, [currentProject?.id]);
 
   useEffect(() => {
     void storageEngine.getStorageStats().then((st) => {
@@ -278,26 +295,64 @@ export const HomeScreen: React.FC = () => {
     });
     let duration = 6.0;
     let waveform = new Array(48).fill(0.4);
+    let segments: Array<{ startTime: number; endTime: number }> | undefined;
     if (typeof AudioContext !== 'undefined') {
       try {
         const ctx = new AudioContext();
         const decoded = await ctx.decodeAudioData(buf.slice(0));
         duration = Number(decoded.duration.toFixed(2));
-        waveform = computeWaveformPeaks(decoded.getChannelData(0), 48);
+        const ch0 = decoded.getChannelData(0);
+        waveform = computeWaveformPeaks(ch0, 48);
+        segments = detectSpeechSegmentsFromPcm(ch0, decoded.sampleRate);
         await ctx.close();
       } catch {
         // fallback duration
       }
     }
-    setVoClip({ name: file.name, duration, dataUrl, waveform });
-    showToast(`Voiceover loaded: ${file.name} (${duration}s)`);
+    setVoClip({ name: file.name, duration, dataUrl, waveform, segments });
+    showToast(
+      segments && segments.length > 1
+        ? `Audio loaded: ${file.name} (${duration}s, ${segments.length} speech parts detected)`
+        : `Voiceover loaded: ${file.name} (${duration}s)`
+    );
     e.target.value = '';
+  };
+
+  const handleToggleDictate = () => {
+    if (dictating && speechStopRef.current) {
+      speechStopRef.current();
+      speechStopRef.current = null;
+      setDictating(false);
+      return;
+    }
+    const baseText = voTranscript.trim();
+    setDictating(true);
+    speechStopRef.current = startSpeechDictation({
+      language: currentProject?.language === 'en' ? 'en' : 'hi',
+      continuous: true,
+      onResult: (spoken) => {
+        if (!spoken.trim()) return;
+        setVoTranscript(baseText ? `${baseText}\n${spoken}` : spoken);
+      },
+      onError: (msg) => {
+        showToast(msg);
+      },
+      onEnd: () => {
+        setDictating(false);
+        speechStopRef.current = null;
+      },
+    });
   };
 
   const handleToggleMicRecord = async () => {
     if (recording && recRef.current) {
       recRef.current.stop();
       setRecording(false);
+      if (speechStopRef.current) {
+        speechStopRef.current();
+        speechStopRef.current = null;
+      }
+      setDictating(false);
       return;
     }
     try {
@@ -307,6 +362,19 @@ export const HomeScreen: React.FC = () => {
       rec.ondataavailable = (ev) => {
         if (ev.data.size > 0) chunksRef.current.push(ev.data);
       };
+      const baseText = voTranscript.trim();
+      speechStopRef.current = startSpeechDictation({
+        language: currentProject?.language === 'en' ? 'en' : 'hi',
+        continuous: true,
+        onResult: (spoken) => {
+          if (spoken.trim()) {
+            setVoTranscript(baseText ? `${baseText}\n${spoken}` : spoken);
+          }
+        },
+        onEnd: () => setDictating(false),
+      });
+      setDictating(true);
+
       rec.onstop = async () => {
         stream.getTracks().forEach((t) => t.stop());
         const blob = new Blob(chunksRef.current, { type: rec.mimeType || 'audio/webm' });
@@ -318,25 +386,28 @@ export const HomeScreen: React.FC = () => {
         });
         let dur = 4.5;
         let wf = new Array(48).fill(0.45);
+        let segs: Array<{ startTime: number; endTime: number }> | undefined;
         if (typeof AudioContext !== 'undefined') {
           try {
             const ctx = new AudioContext();
             const dec = await ctx.decodeAudioData(buf);
             dur = Number(dec.duration.toFixed(2));
-            wf = computeWaveformPeaks(dec.getChannelData(0), 48);
+            const ch0 = dec.getChannelData(0);
+            wf = computeWaveformPeaks(ch0, 48);
+            segs = detectSpeechSegmentsFromPcm(ch0, dec.sampleRate);
             await ctx.close();
           } catch {
             // fallback
           }
         }
-        setVoClip({ name: 'Recorded Voiceover', duration: dur, dataUrl, waveform: wf });
+        setVoClip({ name: 'Recorded Voiceover', duration: dur, dataUrl, waveform: wf, segments: segs });
         showToast(`Recorded voiceover (${dur}s)`);
       };
       recRef.current = rec;
       rec.start();
       setRecording(true);
     } catch {
-      showToast('Microphone permission unavailable — upload audio or synthesize voice');
+      showToast('Microphone permission unavailable — use Dictate or Upload Audio');
     }
   };
 
@@ -373,6 +444,7 @@ export const HomeScreen: React.FC = () => {
         transcriptHint: voTranscript,
         backgroundType: boardStyle,
         handStyle,
+        speechSegments: activeVoice.segments,
       });
 
       updateCurrentProject((p) => ({
@@ -756,9 +828,9 @@ export const HomeScreen: React.FC = () => {
               </div>
             ) : (
               <div className="space-y-2.5 text-xs">
-                <div className="grid grid-cols-2 gap-2">
-                  <label className="flex items-center justify-center gap-1.5 rounded-xl border border-dashed border-slate-400 dark:border-slate-600 bg-slate-50 dark:bg-[#0c0e12] px-2.5 py-2.5 font-semibold cursor-pointer hover:border-rose-400">
-                    <Upload className="w-4 h-4 text-rose-400" />
+                <div className="grid grid-cols-3 gap-1.5">
+                  <label className="flex items-center justify-center gap-1 rounded-xl border border-dashed border-slate-400 dark:border-slate-600 bg-slate-50 dark:bg-[#0c0e12] px-2 py-2.5 font-semibold cursor-pointer hover:border-rose-400">
+                    <Upload className="w-3.5 h-3.5 text-rose-400 shrink-0" />
                     <span className="truncate">{voClip ? voClip.name : 'Upload Audio'}</span>
                     <input type="file" accept="audio/*" onChange={handleUploadVoiceFile} className="hidden" />
                   </label>
@@ -766,21 +838,36 @@ export const HomeScreen: React.FC = () => {
                   <button
                     type="button"
                     onClick={() => void handleToggleMicRecord()}
-                    className={`flex items-center justify-center gap-1.5 rounded-xl border px-2.5 py-2.5 font-semibold cursor-pointer ${
+                    className={`flex items-center justify-center gap-1 rounded-xl border px-2 py-2.5 font-semibold cursor-pointer ${
                       recording
                         ? 'bg-rose-600 border-rose-500 text-white animate-pulse'
                         : 'border-slate-300 dark:border-slate-600 bg-slate-50 dark:bg-[#0c0e12]'
                     }`}
                   >
-                    {recording ? <Square className="w-3.5 h-3.5 fill-current" /> : <Mic className="w-4 h-4 text-rose-400" />}
-                    <span>{recording ? 'Stop Mic' : 'Record Voice'}</span>
+                    {recording ? <Square className="w-3.5 h-3.5 fill-current" /> : <Mic className="w-3.5 h-3.5 text-rose-400" />}
+                    <span>{recording ? 'Stop Mic' : 'Record'}</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={handleToggleDictate}
+                    className={`flex items-center justify-center gap-1 rounded-xl border px-2 py-2.5 font-semibold cursor-pointer ${
+                      dictating && !recording
+                        ? 'bg-sky-600 border-sky-400 text-white animate-pulse'
+                        : 'border-slate-300 dark:border-slate-600 bg-slate-50 dark:bg-[#0c0e12]'
+                    }`}
+                  >
+                    <Sparkles className="w-3.5 h-3.5 text-sky-400" />
+                    <span>{dictating ? 'Listening...' : 'Dictate'}</span>
                   </button>
                 </div>
 
                 {voClip && (
-                  <div className="rounded-lg bg-rose-500/10 border border-rose-500/30 px-2.5 py-1.5 text-[11px] text-rose-300 flex justify-between">
+                  <div className="rounded-lg bg-rose-500/10 border border-rose-500/30 px-2.5 py-1.5 text-[11px] text-rose-300 flex items-center justify-between gap-2">
                     <span className="truncate font-semibold">{voClip.name}</span>
-                    <span className="font-mono">{voClip.duration}s</span>
+                    <span className="font-mono shrink-0">
+                      {voClip.duration}s{voClip.segments && voClip.segments.length > 1 ? ` • ${voClip.segments.length} parts` : ''}
+                    </span>
                   </div>
                 )}
 
@@ -789,7 +876,7 @@ export const HomeScreen: React.FC = () => {
                   value={voTranscript}
                   onChange={(e) => setVoTranscript(e.target.value)}
                   aria-label="Voiceover Transcript or Topics"
-                  placeholder="Optional: paste voiceover transcript/topics so matching drawings & Hindi/English captions sync to audio..."
+                  placeholder="ऑडियो में जो बोला गया है वह बोलकर या लिखकर दें — हर लाइन स्क्रीन पर हाथ से ड्रॉ और कैप्शन के साथ सिंक होगी..."
                   className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-transparent dark:bg-[#0c0e12] p-2.5 text-sm"
                 />
 
@@ -800,7 +887,7 @@ export const HomeScreen: React.FC = () => {
                   className="w-full inline-flex items-center justify-center gap-2 rounded-xl bg-rose-500 hover:bg-rose-400 disabled:opacity-50 text-white font-bold py-2.5 text-sm cursor-pointer shadow-md shadow-rose-500/20"
                 >
                   <Mic className="w-4 h-4" />
-                  <span>{busy ? 'Syncing Voiceover Scenes...' : 'Generate Video from Voiceover'}</span>
+                  <span>{busy ? 'Syncing Full Audio Video...' : 'Generate Video from Voiceover'}</span>
                 </button>
               </div>
             )}

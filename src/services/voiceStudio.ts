@@ -417,6 +417,70 @@ export async function decodeAudioClipToBuffer(
   }
 }
 
+export interface SpeechSegment {
+  startTime: number;
+  endTime: number;
+}
+
+/**
+ * Analyzes PCM audio samples (any format decoded via AudioContext) and extracts
+ * active spoken segments separated by pauses, covering the full audio duration.
+ */
+export function detectSpeechSegmentsFromPcm(
+  samples: Float32Array,
+  sampleRate: number,
+  options?: { minSilenceSec?: number; minSpeechSec?: number }
+): SpeechSegment[] {
+  const totalSec = samples.length / Math.max(1, sampleRate);
+  if (totalSec <= 0.5) return [{ startTime: 0, endTime: Number(Math.max(1, totalSec).toFixed(2)) }];
+
+  const minSilenceSec = options?.minSilenceSec ?? 0.28;
+  const minSpeechSec = options?.minSpeechSec ?? 1.2;
+  const winSamples = Math.max(256, Math.floor(sampleRate * 0.05));
+
+  // Adaptive RMS threshold based on 75th-percentile frame energy so quiet & loud mics both work
+  const energies: number[] = [];
+  for (let i = 0; i < samples.length; i += winSamples) {
+    let sumSq = 0;
+    const end = Math.min(samples.length, i + winSamples);
+    for (let j = i; j < end; j++) sumSq += samples[j] * samples[j];
+    energies.push(Math.sqrt(sumSq / Math.max(1, end - i)));
+  }
+  const sorted = [...energies].sort((a, b) => a - b);
+  const p75 = sorted[Math.floor(sorted.length * 0.75)] || 0.02;
+  const threshold = Math.max(0.012, Math.min(0.06, p75 * 0.25));
+
+  const pauses: Array<{ start: number; end: number }> = [];
+  let silStart: number | null = null;
+  for (let w = 0; w < energies.length; w++) {
+    const t = (w * winSamples) / sampleRate;
+    if (energies[w] < threshold) {
+      if (silStart === null) silStart = t;
+    } else if (silStart !== null) {
+      if (t - silStart >= minSilenceSec && silStart > 0.3) {
+        pauses.push({ start: silStart, end: t });
+      }
+      silStart = null;
+    }
+  }
+
+  const segments: SpeechSegment[] = [];
+  let prev = 0;
+  for (const pause of pauses) {
+    const splitAt = Number(((pause.start + pause.end) / 2).toFixed(2));
+    if (splitAt - prev >= minSpeechSec) {
+      segments.push({ startTime: Number(prev.toFixed(2)), endTime: splitAt });
+      prev = splitAt;
+    }
+  }
+  if (totalSec - prev >= 0.6 || segments.length === 0) {
+    segments.push({ startTime: Number(prev.toFixed(2)), endTime: Number(totalSec.toFixed(2)) });
+  } else if (segments.length > 0) {
+    segments[segments.length - 1].endTime = Number(totalSec.toFixed(2));
+  }
+  return segments;
+}
+
 export function detectSilenceRegionsFromWav(
   dataUrl: string,
   threshold = 0.02,

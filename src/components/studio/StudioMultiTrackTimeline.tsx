@@ -64,6 +64,7 @@ export const StudioMultiTrackTimeline: React.FC<StudioMultiTrackTimelineProps> =
     updateAudioClip,
     duplicateAudioClip,
     rippleDeleteAudioClip,
+    addSubtitle,
     updateSubtitle,
     deleteSubtitle,
     toggleLockTrack,
@@ -369,7 +370,13 @@ export const StudioMultiTrackTimeline: React.FC<StudioMultiTrackTimelineProps> =
     );
   };
 
-  const renderTrackHeader = (id: string, label: string, icon: React.ReactNode, colorClass: string) => {
+  const renderTrackHeader = (
+    id: string,
+    label: string,
+    icon: React.ReactNode,
+    colorClass: string,
+    onQuickAdd?: () => void
+  ) => {
     const isLocked = locked.has(id);
     return (
       <div className="h-9 flex items-center justify-between gap-1 px-2 border-b border-white/5 bg-[#12161f] text-[11px] font-medium shrink-0">
@@ -377,17 +384,30 @@ export const StudioMultiTrackTimeline: React.FC<StudioMultiTrackTimelineProps> =
           <span className={colorClass}>{icon}</span>
           <span className="truncate text-slate-300">{label}</span>
         </div>
-        <button
-          type="button"
-          onClick={() => toggleLockTrack(id)}
-          aria-label={`${isLocked ? 'Unlock' : 'Lock'} ${label} track`}
-          title={isLocked ? `Unlock ${label}` : `Lock ${label}`}
-          className={`p-1 rounded cursor-pointer ${
-            isLocked ? 'text-amber-400 bg-amber-500/15' : 'text-slate-500 hover:text-slate-200'
-          }`}
-        >
-          {isLocked ? <Lock className="w-3 h-3" aria-hidden="true" /> : <Unlock className="w-3 h-3" aria-hidden="true" />}
-        </button>
+        <div className="flex items-center gap-0.5 shrink-0">
+          {onQuickAdd && (
+            <button
+              type="button"
+              onClick={onQuickAdd}
+              aria-label={`Add ${label} at playhead`}
+              title={`Add ${label}`}
+              className="p-0.5 rounded bg-cyan-500/20 hover:bg-cyan-500/40 text-cyan-300 cursor-pointer"
+            >
+              <Plus className="w-3 h-3" aria-hidden="true" />
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={() => toggleLockTrack(id)}
+            aria-label={`${isLocked ? 'Unlock' : 'Lock'} ${label} track`}
+            title={isLocked ? `Unlock ${label}` : `Lock ${label}`}
+            className={`p-1 rounded cursor-pointer ${
+              isLocked ? 'text-amber-400 bg-amber-500/15' : 'text-slate-500 hover:text-slate-200'
+            }`}
+          >
+            {isLocked ? <Lock className="w-3 h-3" aria-hidden="true" /> : <Unlock className="w-3 h-3" aria-hidden="true" />}
+          </button>
+        </div>
       </div>
     );
   };
@@ -531,7 +551,21 @@ export const StudioMultiTrackTimeline: React.FC<StudioMultiTrackTimelineProps> =
             {renderTrackHeader('drawing', 'Draw', <PenTool className="w-3.5 h-3.5" />, 'text-amber-400')}
             {renderTrackHeader('image', 'Media', <ImageIcon className="w-3.5 h-3.5" />, 'text-emerald-400')}
             {renderTrackHeader('text', 'Text', <Type className="w-3.5 h-3.5" />, 'text-violet-400')}
-            {renderTrackHeader('captions', 'Captions', <Captions className="w-3.5 h-3.5" />, 'text-cyan-400')}
+            {renderTrackHeader('captions', 'Captions', <Captions className="w-3.5 h-3.5" />, 'text-cyan-400', () => {
+              const targetScene =
+                currentProject.scenes.find((s) => s.id === activeSceneId) ?? currentProject.scenes[0];
+              if (!targetScene) return;
+              const newId = addSubtitle({
+                sceneId: targetScene.id,
+                startTime: Number(playhead.toFixed(2)),
+                endTime: Number((playhead + 3.0).toFixed(2)),
+                text: currentProject.language === 'en' ? 'New editable caption' : 'यहाँ अपना कैप्शन लिखें',
+                language: currentProject.language === 'en' ? 'en' : 'hi',
+              });
+              selectElement(null);
+              onSelectTrackItem({ type: 'subtitle', id: newId });
+              showToast('Added caption at playhead — drag or edit below');
+            })}
             {renderTrackHeader('voiceover', 'Voice', <Volume2 className="w-3.5 h-3.5" />, 'text-indigo-400')}
             {renderTrackHeader('music', 'Music', <Music className="w-3.5 h-3.5" />, 'text-pink-400')}
           </div>

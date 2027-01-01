@@ -39,6 +39,7 @@ export const WhiteboardEditorScreen: React.FC = () => {
     copySelectedElement,
     pasteElement,
     clipboardElement,
+    addSubtitle,
     updateSubtitle,
     reframeCanvas,
     showToast,
@@ -78,6 +79,13 @@ export const WhiteboardEditorScreen: React.FC = () => {
         startY: number;
         origNormX: number;
         origNormY: number;
+      }
+    | {
+        type: 'resize-subtitle';
+        id: string;
+        startX: number;
+        startY: number;
+        origFontSize: number;
       }
     | null
   >(null);
@@ -173,6 +181,18 @@ export const WhiteboardEditorScreen: React.FC = () => {
       }
     }
   }, [selectedElementId]);
+
+  // Reset all local editor transient state when switching or creating a new project
+  useEffect(() => {
+    setSelectedTrackItem(null);
+    setActiveTool(null);
+    setMode('select');
+    setZoom(1);
+    setLiveStroke([]);
+    setBezierAnchors([]);
+    setContextMenu(null);
+    dragActionRef.current = null;
+  }, [currentProject?.id]);
 
   if (!currentProject) {
     return <div className="p-6 text-center text-slate-300">No active project loaded.</div>;
@@ -270,7 +290,7 @@ export const WhiteboardEditorScreen: React.FC = () => {
       return;
     }
 
-    // 1. Check active caption / subtitle overlay box first (allows tapping & free-dragging captions directly on screen!)
+    // 1. Check active caption / subtitle overlay box first (allows tapping, free-dragging, & corner-resizing captions directly on screen!)
     const activeSub = (currentProject.subtitles ?? []).find(
       (s) => playhead >= s.startTime && playhead <= s.endTime
     );
@@ -281,26 +301,44 @@ export const WhiteboardEditorScreen: React.FC = () => {
         activeSub,
         playhead
       );
-      if (
-        subBox &&
-        coords.x >= subBox.x - 14 &&
-        coords.x <= subBox.x + subBox.width + 14 &&
-        coords.y >= subBox.y - 14 &&
-        coords.y <= subBox.y + subBox.height + 14
-      ) {
-        if (isPlaying) setIsPlaying(false);
-        setActiveTool(null);
-        selectElement(null);
-        setSelectedTrackItem({ type: 'subtitle', id: activeSub.id });
-        dragActionRef.current = {
-          type: 'move-subtitle',
-          id: activeSub.id,
-          startX: coords.x,
-          startY: coords.y,
-          origNormX: activeSub.x ?? 0.5,
-          origNormY: activeSub.y ?? 0.9,
-        };
-        return;
+      if (subBox) {
+        const chx = subBox.x + subBox.width + 5;
+        const chy = subBox.y + subBox.height + 5;
+        if (
+          selectedTrackItem?.type === 'subtitle' &&
+          selectedTrackItem.id === activeSub.id &&
+          Math.hypot(coords.x - chx, coords.y - chy) <= 22
+        ) {
+          dragActionRef.current = {
+            type: 'resize-subtitle',
+            id: activeSub.id,
+            startX: coords.x,
+            startY: coords.y,
+            origFontSize:
+              activeSub.fontSize ?? Math.max(18, Math.round(currentProject.canvasHeight * 0.038)),
+          };
+          return;
+        }
+        if (
+          coords.x >= subBox.x - 14 &&
+          coords.x <= subBox.x + subBox.width + 14 &&
+          coords.y >= subBox.y - 14 &&
+          coords.y <= subBox.y + subBox.height + 14
+        ) {
+          if (isPlaying) setIsPlaying(false);
+          setActiveTool(null);
+          selectElement(null);
+          setSelectedTrackItem({ type: 'subtitle', id: activeSub.id });
+          dragActionRef.current = {
+            type: 'move-subtitle',
+            id: activeSub.id,
+            startX: coords.x,
+            startY: coords.y,
+            origNormX: activeSub.x ?? 0.5,
+            origNormY: activeSub.y ?? 0.9,
+          };
+          return;
+        }
       }
     }
 
@@ -386,6 +424,11 @@ export const WhiteboardEditorScreen: React.FC = () => {
       const d = dragActionRef.current;
       const dx = coords.x - d.startX;
       const dy = coords.y - d.startY;
+      if (d.type === 'resize-subtitle') {
+        const nextSize = Math.max(18, Math.min(76, Math.round(d.origFontSize + (dx + dy) * 0.14)));
+        updateSubtitle(d.id, { fontSize: nextSize });
+        return;
+      }
       if (d.type === 'move-subtitle') {
         const nextNormX = Math.max(0.08, Math.min(0.92, d.origNormX + dx / (currentProject.canvasWidth || 1280)));
         const nextNormY = Math.max(0.08, Math.min(0.94, d.origNormY + dy / (currentProject.canvasHeight || 720)));
@@ -508,6 +551,20 @@ export const WhiteboardEditorScreen: React.FC = () => {
             onChangeAspectRatio={(ratio) => reframeCanvas(ratio)}
             onCommitBezier={commitBezierPath}
             onClearBezier={() => setBezierAnchors([])}
+            onQuickAddCaption={() => {
+              if (isPlaying) setIsPlaying(false);
+              setActiveTool(null);
+              selectElement(null);
+              const subId = addSubtitle({
+                sceneId: activeScene.id,
+                startTime: Number(playhead.toFixed(2)),
+                endTime: Number((playhead + 3.0).toFixed(2)),
+                text: currentProject.language === 'en' ? 'New editable caption' : 'यहाँ अपना कैप्शन लिखें',
+                language: currentProject.language === 'en' ? 'en' : 'hi',
+              });
+              setSelectedTrackItem({ type: 'subtitle', id: subId });
+              showToast('Caption added — drag on screen or edit below');
+            }}
             onPointerDown={handlePointerDown}
             onPointerMove={handlePointerMove}
             onPointerUp={handlePointerUp}

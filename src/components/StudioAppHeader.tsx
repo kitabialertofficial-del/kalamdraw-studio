@@ -143,11 +143,20 @@ export const StudioAppHeader: React.FC<StudioAppHeaderProps> = ({
     setRightOpen(false);
   }, [screen]);
 
+  useEffect(() => {
+    setGenScript(currentProject?.scriptSource ?? '');
+    setVoTranscript('');
+    setVoUploaded(null);
+    setAnalysisScriptText('');
+    setAnalysisReport(null);
+    setQcIssues([]);
+  }, [currentProject?.id]);
+
   const openAnalysis = async () => {
     const src =
       currentProject?.scriptSource ||
       currentProject?.scenes.map((s) => s.narrationText).filter(Boolean).join('\n') ||
-      'KalamDraw whiteboard explainer scene.';
+      '';
     setAnalysisScriptText(src);
     setAnalysisReport(analyzeScript(src));
     setAnalysisOpen(true);
@@ -158,9 +167,8 @@ export const StudioAppHeader: React.FC<StudioAppHeaderProps> = ({
   };
 
   const openGenerateModal = () => {
-    if (currentProject?.scriptSource) {
-      setGenScript(currentProject.scriptSource);
-    }
+    setGenScript(currentProject?.scriptSource ?? '');
+    setVoTranscript('');
     setGenerateOpen(true);
   };
 

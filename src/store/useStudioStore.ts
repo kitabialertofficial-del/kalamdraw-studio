@@ -16,7 +16,7 @@ import type {
   WhiteboardScene,
 } from '../types/studio';
 import { DEFAULT_SETTINGS, normalizeProject, storageEngine } from '../services/storage';
-import { getProjectTotalDuration } from '../engine/sceneRenderer';
+import { clearRenderCaches, getProjectTotalDuration } from '../engine/sceneRenderer';
 import { BUILTIN_ASSETS } from '../services/assetIntelligence';
 import { getRecommendedFontForText } from '../services/fonts';
 import {
@@ -38,12 +38,17 @@ export function createStarterProject(
 ): WhiteboardProject {
   const dims = getCanonicalDimensions(aspectRatio);
   const now = Date.now();
-  const sceneId = `scene-${now}-0`;
+  const uid = `${now}-${Math.random().toString(36).slice(2, 6)}`;
+  const sceneId = `scene-${uid}-0`;
   const bookAsset = BUILTIN_ASSETS.find((a) => a.id === 'builtin-pen') ?? BUILTIN_ASSETS[0];
   const headline = language === 'hi' ? 'कलामड्रॉ स्टूडियो में स्वागत है' : 'Welcome to KalamDraw Studio';
+  const starterNarration =
+    language === 'hi'
+      ? 'यह पूरी तरह मुफ़्त और ऑफ़लाइन एआई व्हाइटबोर्ड स्टूडियो है।'
+      : 'Create hand-drawn whiteboard animations completely free and offline.';
 
   return normalizeProject({
-    id: `proj-${now}`,
+    id: `proj-${uid}`,
     title,
     language,
     aspectRatio,
@@ -52,6 +57,7 @@ export function createStarterProject(
     fps: 30,
     defaultHandStyle: 'right-marker-hand',
     defaultToolStyle: 'black-marker',
+    scriptSource: starterNarration,
     createdAt: now,
     updatedAt: now,
     scenes: [
@@ -59,10 +65,7 @@ export function createStarterProject(
         id: sceneId,
         order: 0,
         title: 'Scene 1: Introduction',
-        narrationText:
-          language === 'hi'
-            ? 'यह पूरी तरह मुफ़्त और ऑफ़लाइन एआई व्हाइटबोर्ड स्टूडियो है।'
-            : 'Create hand-drawn whiteboard animations completely free and offline.',
+        narrationText: starterNarration,
         duration: 6.0,
         backgroundType: 'whiteboard',
         backgroundColor: '#ffffff',
@@ -70,7 +73,7 @@ export function createStarterProject(
         transitionDuration: 0.4,
         elements: [
           {
-            id: `el-title-${now}`,
+            id: `el-title-${uid}`,
             sceneId,
             kind: 'text',
             name: 'Title Text',
@@ -100,7 +103,7 @@ export function createStarterProject(
             textRevealMode: 'letter',
           },
           {
-            id: `el-art-${now}`,
+            id: `el-art-${uid}`,
             sceneId,
             kind: 'svg',
             name: bookAsset.name,
@@ -132,14 +135,11 @@ export function createStarterProject(
     audioClips: [],
     subtitles: [
       {
-        id: `sub-${now}`,
+        id: `sub-${uid}`,
         sceneId,
         startTime: 0,
         endTime: 6.0,
-        text:
-          language === 'hi'
-            ? 'यह पूरी तरह मुफ़्त और ऑफ़लाइन एआई व्हाइटबोर्ड स्टूडियो है।'
-            : 'Create hand-drawn whiteboard animations completely free and offline.',
+        text: starterNarration,
         language: language === 'hi' ? 'hi' : 'en',
       },
     ],
@@ -241,9 +241,16 @@ interface StudioState {
 
 let saveTimer: ReturnType<typeof setTimeout> | null = null;
 
+function cancelPendingAutosave() {
+  if (saveTimer) {
+    clearTimeout(saveTimer);
+    saveTimer = null;
+  }
+}
+
 function scheduleAutosave(project: WhiteboardProject, delayMs: number, onSaved?: () => void) {
   void storageEngine.markDirtySession(project);
-  if (saveTimer) clearTimeout(saveTimer);
+  cancelPendingAutosave();
   saveTimer = setTimeout(async () => {
     await storageEngine.saveProject(project);
     await storageEngine.markDirtySession(null);
@@ -311,11 +318,16 @@ export const useStudioStore = create<StudioState>((set, get) => ({
   },
 
   createNewProject: async (opts) => {
+    cancelPendingAutosave();
+    clearRenderCaches();
+    await storageEngine.markDirtySession(null);
+
     const dims = getCanonicalDimensions(opts.aspectRatio, opts.customWidth, opts.customHeight);
     const now = Date.now();
-    const sceneId = `scene-${now}-0`;
+    const uid = `${now}-${Math.random().toString(36).slice(2, 6)}`;
+    const sceneId = `scene-${uid}-0`;
     const project = normalizeProject({
-      id: `proj-${now}`,
+      id: `proj-${uid}`,
       title: opts.title.trim() || 'Untitled Whiteboard Video',
       language: opts.language,
       aspectRatio: opts.aspectRatio,
@@ -324,6 +336,7 @@ export const useStudioStore = create<StudioState>((set, get) => ({
       fps: opts.fps ?? get().settings.defaultFps,
       defaultHandStyle: opts.handStyle ?? 'right-marker-hand',
       defaultToolStyle: opts.toolStyle ?? 'black-marker',
+      scriptSource: '',
       createdAt: now,
       updatedAt: now,
       scenes: [
@@ -347,34 +360,48 @@ export const useStudioStore = create<StudioState>((set, get) => ({
       ],
       audioClips: [],
       subtitles: [],
+      guides: [],
+      markers: [],
+      artboards: [],
+      lockedTracks: [],
     });
     await storageEngine.saveProject(project);
     set((s) => ({
-      projects: [project, ...s.projects],
+      projects: [project, ...s.projects.filter((p) => p.id !== project.id)],
       currentProject: project,
       activeSceneId: sceneId,
       selectedElementId: null,
       multiSelectedIds: [],
+      clipboardElement: null,
       playhead: 0,
+      isPlaying: false,
       undoStack: [],
       redoStack: [],
+      saveStatus: 'saved',
       screen: 'editor',
     }));
     return project;
   },
 
   openProject: async (id) => {
+    cancelPendingAutosave();
+    clearRenderCaches();
+    await storageEngine.markDirtySession(null);
+
     const found = get().projects.find((p) => p.id === id) ?? (await storageEngine.getProject(id));
     if (!found) return;
+    const cloned = normalizeProject(structuredClone(found));
     set({
-      currentProject: found,
-      activeSceneId: found.scenes[0]?.id ?? null,
+      currentProject: cloned,
+      activeSceneId: cloned.scenes[0]?.id ?? null,
       selectedElementId: null,
       multiSelectedIds: [],
+      clipboardElement: null,
       playhead: 0,
       isPlaying: false,
       undoStack: [],
       redoStack: [],
+      saveStatus: 'saved',
       screen: 'editor',
     });
   },
@@ -393,12 +420,22 @@ export const useStudioStore = create<StudioState>((set, get) => ({
   },
 
   importProject: async (project) => {
-    const norm = normalizeProject(project);
+    cancelPendingAutosave();
+    clearRenderCaches();
+    const norm = normalizeProject(structuredClone(project));
     await storageEngine.saveProject(norm);
     set((s) => ({
       projects: [norm, ...s.projects.filter((p) => p.id !== norm.id)],
       currentProject: norm,
       activeSceneId: norm.scenes[0]?.id ?? null,
+      selectedElementId: null,
+      multiSelectedIds: [],
+      clipboardElement: null,
+      playhead: 0,
+      isPlaying: false,
+      undoStack: [],
+      redoStack: [],
+      saveStatus: 'saved',
       screen: 'editor',
     }));
   },

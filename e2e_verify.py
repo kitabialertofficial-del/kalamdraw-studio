@@ -102,6 +102,11 @@ try:
         page.screenshot(path="test-artifacts/up_02_caption_edit.png")
         page.click("button[aria-label='Close Contextual Panel']")
 
+        # Verify 1-tap + Caption quick-add on Preview Stage opens Free-Hand Caption Studio
+        page.click("button[aria-label='Quick Add Caption']")
+        page.wait_for_selector("textarea[aria-label='Caption Text']")
+        page.click("button[aria-label='Close Contextual Panel']")
+
         # Verify Preview-Only playback mode hides bottom toolbar & inspector leaving Preview + Timeline
         page.click("button[aria-label='Play Playback']")
         time.sleep(0.4)
@@ -153,6 +158,19 @@ try:
         dl_href = page.get_attribute("a[download$='.mp4']", "href")
         assert dl_href and dl_href.startswith("blob:"), f"Expected blob URL, got {dl_href}"
         page.screenshot(path="test-artifacts/up_05_export_qc.png")
+
+        # Verify New Project starts completely fresh with 0 carried-over elements or script text
+        page.click("button[aria-label='Export and All Options Menu']")
+        page.click("button[role='menuitem']:has-text('New Project')")
+        page.wait_for_selector("h1:has-text('Create New Project')")
+        page.fill("#proj-title", "Clean Isolated Project")
+        page.click("button:has-text('Create & Open Canvas')")
+        page.wait_for_selector("header[aria-label='Studio Top Navigation']")
+        page.click("button[aria-label='Studio Workflow Dropdown']")
+        page.click("button[role='menuitem']:has-text('1. Script Studio')")
+        page.wait_for_selector("textarea[aria-label='Video Narration Script']")
+        script_val = page.input_value("textarea[aria-label='Video Narration Script']")
+        assert script_val == "", f"New Project leaked old script text: {script_val!r}"
 
         browser.close()
 finally:

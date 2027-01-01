@@ -21,6 +21,7 @@ import {
 } from '../services/scriptAutomation';
 import {
   detectSilenceRegionsFromWav,
+  detectSpeechSegmentsFromPcm,
   synthesizeBackgroundMusicLoop,
   synthesizeOfflineNarrationWav,
   synthesizeSfxClip,
@@ -382,5 +383,95 @@ describe('KalamDraw Studio — Regression & Upgraded Features Suite', () => {
     expect(boxTopLeft).not.toBeNull();
     expect(boxTopLeft!.x + boxTopLeft!.width / 2).toBeLessThan(520);
     expect(boxTopLeft!.y + boxTopLeft!.height / 2).toBeLessThan(260);
+  });
+
+  it('Completely isolates state when creating a New Project after editing an earlier project', async () => {
+    const store = useStudioStore.getState();
+    await store.createNewProject({
+      title: 'First Edited Project',
+      language: 'hi',
+      aspectRatio: '16:9',
+    });
+    store.addElementToActiveScene({
+      kind: 'text',
+      name: 'Old Project Leak Check',
+      x: 100,
+      y: 100,
+      width: 300,
+      height: 80,
+      rotation: 0,
+      opacity: 1,
+      startTime: 0,
+      drawDuration: 1,
+      holdDuration: 3,
+      eraseDuration: 0,
+      toolStyle: 'black-marker',
+      handStyle: 'right-marker-hand',
+      drawDirection: 'normal',
+      strokeColor: '#000000',
+      fillColor: 'none',
+      strokeWidth: 3,
+      roughness: 0,
+      text: 'OLD PROJECT TEXT',
+    });
+    store.addSubtitle({
+      sceneId: useStudioStore.getState().currentProject!.scenes[0].id,
+      startTime: 0,
+      endTime: 3,
+      text: 'OLD CAPTION',
+      language: 'hi',
+    });
+    store.copySelectedElement();
+
+    const fresh = await store.createNewProject({
+      title: 'Brand New Blank Project',
+      language: 'bilingual',
+      aspectRatio: '16:9',
+    });
+    const state = useStudioStore.getState();
+    expect(fresh.title).toBe('Brand New Blank Project');
+    expect(state.currentProject?.id).toBe(fresh.id);
+    expect(state.currentProject?.scriptSource).toBe('');
+    expect(state.currentProject?.scenes.length).toBe(1);
+    expect(state.currentProject?.scenes[0].elements.length).toBe(0);
+    expect(state.currentProject?.subtitles.length).toBe(0);
+    expect(state.currentProject?.audioClips.length).toBe(0);
+    expect(state.clipboardElement).toBeNull();
+    expect(state.playhead).toBe(0);
+  });
+
+  it('Detects PCM speech segments and generates full-duration synced storyboard from voiceover', async () => {
+    const sr = 8000;
+    const totalSec = 7.5;
+    const pcm = new Float32Array(sr * totalSec);
+    // Speech burst 1: 0.2s..3.2s, Silence: 3.2s..4.0s, Speech burst 2: 4.0s..7.2s
+    for (let i = Math.floor(0.2 * sr); i < Math.floor(3.2 * sr); i++) {
+      pcm[i] = 0.35 * Math.sin(2 * Math.PI * 220 * (i / sr));
+    }
+    for (let i = Math.floor(4.0 * sr); i < Math.floor(7.2 * sr); i++) {
+      pcm[i] = 0.35 * Math.sin(2 * Math.PI * 240 * (i / sr));
+    }
+    const segs = detectSpeechSegmentsFromPcm(pcm, sr);
+    expect(segs.length).toBeGreaterThanOrEqual(2);
+
+    const proj = createStarterProject('Audio Sync Test', 'hi', '16:9');
+    const board = await generateStoryboardFromVoiceover(
+      proj,
+      {
+        name: 'Full Speech.wav',
+        duration: totalSec,
+        dataUrl: 'data:audio/wav;base64,UklGRiQAAABXQVZFZm10IBAAAAABAAEAQB8AAEAfAAABAAgAZGF0YQAAAAA=',
+        waveform: new Array(48).fill(0.4),
+        language: 'hi',
+      },
+      {
+        transcriptHint: 'रोहन साइकिल से स्कूल जाता है।\nवहां वह किताबें पढ़कर सीखता है।',
+        speechSegments: segs,
+      }
+    );
+    expect(board.scenes.length).toBe(2);
+    const totalSceneDur = board.scenes.reduce((s, sc) => s + sc.duration, 0);
+    expect(Math.abs(totalSceneDur - totalSec)).toBeLessThan(0.15);
+    expect(board.scenes[0].elements.some((e) => e.name.includes('Cycling') || e.name.includes('School'))).toBe(true);
   });
 });

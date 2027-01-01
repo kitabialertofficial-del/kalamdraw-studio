@@ -1,4 +1,4 @@
-import React, { useRef, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Mic, Music, Play, Square, Trash2, Upload, Volume2, Wand2 } from 'lucide-react';
 import { useStudioStore } from '../store/useStudioStore';
 import {
@@ -9,16 +9,27 @@ import {
   synthesizeSfxClip,
 } from '../services/voiceStudio';
 import { containsDevanagari } from '../services/fonts';
+import { generateStoryboardFromVoiceover } from '../services/scriptAutomation';
 
 export const VoiceStudioScreen: React.FC = () => {
-  const { currentProject, addAudioClip, updateAudioClip, deleteAudioClip, settings, showToast } =
-    useStudioStore();
+  const {
+    currentProject,
+    addAudioClip,
+    updateAudioClip,
+    deleteAudioClip,
+    updateCurrentProject,
+    setActiveScene,
+    setPlayhead,
+    setScreen,
+    settings,
+    showToast,
+  } = useStudioStore();
 
   const [ttsText, setTtsText] = useState(
-    currentProject?.scenes[0]?.narrationText || 'नमस्ते, यह हमारा व्हाइटबोर्ड वीडियो है।'
+    currentProject?.scenes[0]?.narrationText ?? ''
   );
   const [language, setLanguage] = useState<'hi' | 'en'>(
-    containsDevanagari(ttsText) ? 'hi' : 'en'
+    containsDevanagari(ttsText) ? 'hi' : currentProject?.language === 'en' ? 'en' : 'hi'
   );
   const [gender, setGender] = useState<'female' | 'male'>('female');
   const [rate, setRate] = useState(1.0);
@@ -26,6 +37,12 @@ export const VoiceStudioScreen: React.FC = () => {
   const [recording, setRecording] = useState(false);
   const recorderRef = useRef<MediaRecorder | null>(null);
   const chunksRef = useRef<BlobPart[]>([]);
+
+  useEffect(() => {
+    const nextText = currentProject?.scenes[0]?.narrationText ?? '';
+    setTtsText(nextText);
+    setLanguage(containsDevanagari(nextText) ? 'hi' : currentProject?.language === 'en' ? 'en' : 'hi');
+  }, [currentProject?.id]);
 
   if (!currentProject) {
     return <div className="p-6 text-center">Create or open a project first.</div>;
@@ -389,9 +406,45 @@ export const VoiceStudioScreen: React.FC = () => {
                     </span>
                     <span className="font-semibold text-sm">{clip.name}</span>
                   </div>
-                  <div className="flex items-center gap-2">
+                  <div className="flex flex-wrap items-center gap-2">
                     {clip.dataUrl && (
-                      <audio controls src={clip.dataUrl} className="h-8 max-w-[200px]" />
+                      <audio controls src={clip.dataUrl} className="h-8 max-w-[180px]" />
+                    )}
+                    {clip.dataUrl && (clip.track === 'voice' || clip.sourceType === 'upload' || clip.sourceType === 'recording') && (
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          const transcript =
+                            clip.ttsMeta?.text ||
+                            currentProject.scriptSource ||
+                            currentProject.scenes.map((s) => s.narrationText).filter(Boolean).join('\n');
+                          const res = await generateStoryboardFromVoiceover(
+                            currentProject,
+                            {
+                              name: clip.name,
+                              duration: clip.duration,
+                              dataUrl: clip.dataUrl!,
+                              waveform: clip.waveform ?? new Array(48).fill(0.4),
+                              language: clip.ttsMeta?.language,
+                            },
+                            { transcriptHint: transcript }
+                          );
+                          updateCurrentProject((p) => ({
+                            ...p,
+                            scenes: res.scenes,
+                            subtitles: res.subtitles,
+                            audioClips: [...p.audioClips.filter((c) => c.id !== clip.id && c.track !== 'voice'), ...res.audioClips],
+                          }));
+                          if (res.scenes[0]) setActiveScene(res.scenes[0].id);
+                          setPlayhead(0.2);
+                          setScreen('editor');
+                          showToast(`Created ${res.scenes.length} drawn scenes synced to "${clip.name}"!`);
+                        }}
+                        className="inline-flex items-center gap-1 rounded-lg bg-rose-500 hover:bg-rose-400 text-white px-2.5 py-1.5 text-xs font-bold cursor-pointer"
+                      >
+                        <Wand2 className="w-3.5 h-3.5" aria-hidden="true" />
+                        <span>Video बनाएं</span>
+                      </button>
                     )}
                     <button
                       type="button"

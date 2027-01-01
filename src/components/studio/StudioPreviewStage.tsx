@@ -44,6 +44,7 @@ interface StudioPreviewStageProps {
   onChangeAspectRatio: (ratio: AspectRatioPreset) => void;
   onCommitBezier?: (closed: boolean) => void;
   onClearBezier?: () => void;
+  onQuickAddCaption?: () => void;
   onPointerDown: (e: React.PointerEvent<HTMLCanvasElement>, coords: { x: number; y: number }) => void;
   onPointerMove: (e: React.PointerEvent<HTMLCanvasElement>, coords: { x: number; y: number }) => void;
   onPointerUp: (e: React.PointerEvent<HTMLCanvasElement>) => void;
@@ -70,6 +71,7 @@ export const StudioPreviewStage: React.FC<StudioPreviewStageProps> = ({
   onChangeAspectRatio,
   onCommitBezier,
   onClearBezier,
+  onQuickAddCaption,
   onPointerDown,
   onPointerMove,
   onPointerUp,
@@ -120,7 +122,7 @@ export const StudioPreviewStage: React.FC<StudioPreviewStageProps> = ({
           : 'relative flex flex-col bg-[#090b0f] border-b border-[var(--border-subtle)] shrink-0'
       }
     >
-      {/* Top Preview Mini-Controls: Aspect Ratio + Zoom */}
+      {/* Top Preview Mini-Controls: Aspect Ratio + Add Caption + Zoom */}
       <div className="flex items-center justify-between gap-2 px-2.5 sm:px-4 py-1.5 border-b border-white/5 bg-[#10131a]/90 overflow-x-auto no-scrollbar">
         <div className="flex items-center gap-1" role="group" aria-label="Aspect Ratio Switcher">
           {ASPECT_RATIOS.map((ratio) => {
@@ -144,6 +146,17 @@ export const StudioPreviewStage: React.FC<StudioPreviewStageProps> = ({
         </div>
 
         <div className="flex items-center gap-1 shrink-0">
+          {onQuickAddCaption && !isPlaying && (
+            <button
+              type="button"
+              onClick={onQuickAddCaption}
+              aria-label="Quick Add Caption"
+              title="Add Editable Caption at Playhead"
+              className="px-2 py-1 rounded-md bg-cyan-500/20 hover:bg-cyan-500/35 text-cyan-300 text-[11px] font-bold cursor-pointer mr-1"
+            >
+              + Caption
+            </button>
+          )}
           <button
             type="button"
             onClick={() => onSetZoom(Math.max(0.5, Number((zoom - 0.15).toFixed(2))))}
